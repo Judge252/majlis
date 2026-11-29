@@ -3,9 +3,10 @@
 Scope: Heroku app `majlis-elsaeed-api` (eu, container stack), Heroku Postgres
 `postgresql-fluffy-87504` (`DATABASE_URL`, essential-0), Heroku Key-Value Store
 (`REDIS_URL`, mini), R2 bucket `majlis`, and the SPA at
-`https://majlis.elsaeed.dev` (Cloudflare Pages, ADR-0013). Deploy and rollback
-steps are ticket 29's section; this file covers bootstrap, backups, restore,
-rotation and scaling (ticket 27).
+`https://majlis.elsaeed.dev` (Cloudflare Pages, ADR-0013). This file covers
+deploy, rollback, bootstrap, backups, restore, rotation, scaling and the ship
+smoke; the architecture is in `docs/architecture.md` and the decisions in
+`docs/adr/`.
 
 Never commit secrets or database dumps. All commands below are run by an
 operator with Heroku access to the app. Use `-a majlis-elsaeed-api` on every
@@ -24,12 +25,95 @@ heroku logs --tail -a majlis-elsaeed-api
 Config vars: `APP_ENV=prod`, `FRONTEND_URL`, `CORS_ORIGINS`,
 `RATE_LIMIT_CLIENT_IP_SOURCE=xff_rightmost`, `DATABASE_SSL_REQUIRED=1`,
 `REDIS_SSL_CERT_REQS=none`, `S3_*`, `SECRET_KEY`, `ADMIN_EMAIL`,
-`ADMIN_PASSWORD` and `SMTP_*` (see §5). `DATABASE_URL` and `REDIS_URL` are
+`ADMIN_PASSWORD` and `SMTP_*` (see §7). `DATABASE_URL` and `REDIS_URL` are
 attached by Heroku. Config changes restart the web dyno; a release command
 (`alembic upgrade head`) runs first, and a failing release keeps the previous
 version live.
 
-## 2. First admin (bootstrap)
+**Secret hygiene:** `heroku releases:info` prints the release's config vars,
+including secret values, to the terminal. Do not paste its raw output into
+tickets or chat. Use a filtered form instead:
+`heroku releases:info vNN --json | jq '{version, status, description, eligible_for_rollback}'`.
+
+## 2. Deploy
+
+There are two independent deploy paths; one does not trigger the other.
+`main` is the only environment — there are no previews (ADR-0013).
+
+**Backend (API → Heroku).** Push the commit to the `heroku` remote. Heroku
+builds `backend/Dockerfile`, creates a release, and runs `alembic upgrade head`
+in a fresh one-off dyno before booting any web dyno. A non-zero release exits
+and the previous release keeps serving.
+
+```bash
+git status --short
+git push heroku main
+heroku releases | head -5
+heroku releases:info vNN --json | jq '{version, status, description, eligible_for_rollback}'
+heroku releases:output vNN                  # release-phase output (migrations)
+curl -s -o /dev/null -w '%{http_code}\n' https://api.majlis.elsaeed.dev/health   # 200
+curl -s -o /dev/null -w '%{http_code}\n' https://majlis.elsaeed.dev/             # 200
+```
+
+**Frontend (SPA → Cloudflare Pages).** Pushing to `origin/main` starts
+`.github/workflows/pages-deploy.yml`. It runs lint, tests and
+`tsc -b && vite build`, checks `dist/_headers`, then Direct-Uploads `dist/`
+with Wrangler 4.167.0. `VITE_API_URL` is baked in at build time. Any failed
+step stops before publish, so the previous production deployment keeps
+serving. The job needs only `CLOUDFLARE_API_TOKEN` (Pages: Edit) and
+`CLOUDFLARE_ACCOUNT_ID` as GitHub secrets; neither touches DNS or R2.
+
+```bash
+git push origin main
+gh run list --workflow=pages-deploy.yml --limit 3
+gh run watch <run-id> --exit-status
+curl -sI https://majlis.elsaeed.dev | grep -iE 'cache-control|content-security-policy'
+```
+
+**Order:** deploy the backend first, then the frontend, so a browser never
+asks for an API field the old backend lacks. Schema changes must be
+expand/contract across two deploys; put the app in maintenance mode for a
+risky migration (§8). Every push to `main` publishes the SPA, including
+backend-only commits — that is deliberate, because the header contract test
+must run against both sources of the policy.
+
+## 3. Rollback
+
+Prefer a forward fix. Heroku rollback restores the old slug but does **not**
+reverse database migrations, and it re-runs the release phase against the
+current database.
+
+```bash
+heroku releases
+heroku releases:info vNN --json | jq '{version, status, description, eligible_for_rollback}'
+heroku releases:rollback vNN
+heroku releases
+curl -s -o /dev/null -w '%{http_code}\n' https://api.majlis.elsaeed.dev/health   # 200
+```
+
+Caveats, in order of importance:
+
+- A rollback creates a **new** release and runs `alembic upgrade head` again.
+  It does not downgrade the schema. Only roll back to a release whose Alembic
+  head matches the live head; check with `heroku run alembic current`. If the
+  database is ahead, the old slug may not even contain the newer revision
+  file, so the release phase fails and the rollback is refused.
+- For a destructive or forward-only migration, restore a backup (§6) instead
+  of rolling back code, then deploy the corrected version.
+- Config changes are part of a release. Rolling back v22 (which added the
+  `SMTP_*` vars) to v21 would also drop the mail configuration and break
+  verification/reset/invite email. Re-apply the config after such a rollback,
+  or simply fix forward.
+
+**Frontend.** Cloudflare Pages keeps every successful deployment. In the
+dashboard: Workers & Pages → `majlis-elsaeed` → Deployments → choose the last
+good *production* deployment → Rollback. The equivalent API call is
+`POST /accounts/{account_id}/pages/projects/majlis-elsaeed/deployments/{deployment_id}/rollback`.
+This changes only the SPA; it does not rebuild, and it does not touch the API
+or database. To roll forward, revert the offending commit and push to
+`origin/main`. Hard-refresh the site and confirm the asset hash changed.
+
+## 4. First admin (bootstrap)
 
 The only admin creation path is the seed in `backend/app/services/admin_seed.py`,
 called from `main.py`'s lifespan on **every web dyno boot**. Public signup can
@@ -104,14 +188,14 @@ PY
 
 Verify the old password now 401s and the new one 200s. A password change does
 **not** revoke existing JWTs; if the credential was compromised, rotate
-`SECRET_KEY` too (section 5).
+`SECRET_KEY` too (§7).
 
 Caveats: if an account with `ADMIN_EMAIL` already exists (e.g. a public
 sign-up), the seed no-ops and does not promote it — check its role explicitly.
 Changing `ADMIN_EMAIL` later creates a **second** admin on the next boot; the
 old one remains. With `web=0` no boot occurs, so no seed runs.
 
-## 3. Backups
+## 5. Backups
 
 Daily logical backups use Heroku PGBackups (ADR-0014), scheduled against the
 `DATABASE_URL` attachment. Essential-0 retains 7 daily + 1 weekly scheduled
@@ -169,7 +253,7 @@ A schedule belongs to a database attachment: it is lost on a plan-tier change,
 a swap, or a promote. After any of those, re-run `pg:backups:schedule` and
 confirm with `pg:backups:schedules`.
 
-## 4. Restore
+## 6. Restore
 
 ### Rehearsal into a scratch database
 
@@ -184,7 +268,7 @@ heroku pg:backups:restore b001 RESTORE_URL --confirm majlis-elsaeed-api
 ```
 
 Count every public table in the restored database with the same function and
-compare it with the counts saved at capture time (§3):
+compare it with the counts saved at capture time (§5):
 
 ```bash
 count_tables RESTORE_URL > /tmp/opencode/restore-counts.json
@@ -217,14 +301,14 @@ Delete the dump file afterwards — it contains user data.
 3. Restore into it: `heroku pg:backups:restore bNNN RESTORE_URL --confirm majlis-elsaeed-api`.
 4. Verify counts, Alembic head and a login against the restored database.
 5. Promote it: `heroku pg:promote RESTORE_URL`; wait for `/health`.
-6. Re-create the backup schedule on the promoted `DATABASE_URL` (section 3),
+6. Re-create the backup schedule on the promoted `DATABASE_URL` (§5),
    then `heroku maintenance:off`.
 7. Only after verification, destroy the old database — its backups go with it.
 
 Restoring directly over `DATABASE_URL` is possible but destructive and drops
 all client connections; prefer the add-on + promote path above.
 
-## 5. Rotation
+## 7. Rotation
 
 ### `SECRET_KEY` (all signed tokens)
 
@@ -288,10 +372,10 @@ still returns the usual vague 200 on password-reset requests.
 
 ### Admin password
 
-See section 2. Config alone does not change it; apply the one-off hash update.
+See §4. Config alone does not change it; apply the one-off hash update.
 It does not invalidate sessions — rotate `SECRET_KEY` as well for a compromise.
 
-## 6. Scaling and maintenance
+## 8. Scaling and maintenance
 
 ```bash
 heroku ps:scale web=1                 # 0 stops the API (and the boot seed)
@@ -305,20 +389,76 @@ database at 20, including the release and one-off dynos. Scaling to multiple
 web dynos multiplies that budget — check with `heroku pg:info` before doing
 so. Migrations run once in the release phase, not in web dynos.
 
-## 7. One-off command cheat sheet
+## 9. One-off command cheat sheet
 
 | Task | Command |
 | --- | --- |
+| Deploy API | `git push heroku main` → `heroku releases` → `/health` |
+| Deploy SPA | `git push origin main` → `gh run watch <id>` → hard refresh |
+| Roll back API | `heroku releases:rollback vNN` (see §3 caveats) |
+| Roll back SPA | Pages dashboard → Deployments → Rollback, or revert + push |
 | Seed admin | `heroku config:set ADMIN_EMAIL=… ADMIN_PASSWORD=…` (restart; creates only if absent) |
-| Rotate admin password | `heroku config:set ADMIN_PASSWORD=…` + the hash-update heredoc in §2 |
+| Rotate admin password | `heroku config:set ADMIN_PASSWORD=…` + the hash-update heredoc in §4 |
 | Rotate session keys | `heroku config:set SECRET_KEY="$(openssl rand -hex 32)"` |
-| Rotate mail key | create new Resend key, then the `heroku config:set SMTP_*` block in §5; revoke old key after a real send |
+| Rotate mail key | create new Resend key, then the `heroku config:set SMTP_*` block in §7; revoke old key after a real send |
 | Capture backup | `heroku pg:backups:capture` |
 | Check backups | `heroku pg:backups` / `heroku pg:backups:schedules` |
 | Restore drill | `heroku pg:backups:restore bNNN RESTORE_URL --confirm majlis-elsaeed-api` |
 | Scale / freeze | `heroku ps:scale web=1` / `heroku maintenance:on` |
+| Ship smoke | §10, then delete every probe row and R2 object |
 
-## 8. Drill log
+## 10. Ship smoke (ticket 29)
+
+Run on the live domain with real accounts. Use a throwaway email alias you can
+read, and delete all probe data when you are done. Capture a baseline of table
+counts and `courses/` keys in R2 first so cleanup can be proven.
+
+```bash
+date -u '+smoke start %FT%TZ' | tee -a /tmp/opencode/smoke-markers.txt
+heroku logs --tail --no-color -a majlis-elsaeed-api > /tmp/opencode/smoke-heroku.log 2>&1 &
+# ... run the journey ...
+kill %1                       # stop the tail from the same shell that started it
+date -u '+smoke end %FT%TZ' | tee -a /tmp/opencode/smoke-markers.txt
+head -1 /tmp/opencode/smoke-heroku.log   # first captured line bounds the window
+tail -1 /tmp/opencode/smoke-heroku.log   # last captured line bounds the window
+```
+
+Journey checklist. Auth tokens live in `localStorage` for the SPA origin, so
+switch roles by logging out and back in rather than using two tabs:
+
+- [ ] **Student alias:** sign up; open the emailed activation link from
+      `Majlis <no-reply@majlis.elsaeed.dev>` and confirm the account activates;
+      log in.
+- [ ] **Teacher/admin account:** create a course and a lesson, then upload
+      lesson audio through the browser (upload-url → presigned PUT → confirm).
+      The lesson becomes ready.
+- [ ] **Invite a student:** the teacher issues a join code and shares it with
+      the student alias. The student joins with that code; the teacher approves
+      the pending request.
+- [ ] **Student alias:** play the lesson — the audio element advances past
+      zero.
+- [ ] **Teacher/admin account:** author an exam (MCQ + essay). **Student
+      alias:** submit an attempt. **Teacher/admin account:** grade the essay
+      and publish the results. **Student alias:** confirm the grade is visible.
+- [ ] No `H12`, `H13`, `H15` or `H18` lines, no `status=5xx` router lines, and
+      no app `ERROR`/`Traceback`/`Failed to send` lines in the captured log:
+
+```bash
+grep -E 'H12|H13|H15|H18' /tmp/opencode/smoke-heroku.log                       # empty
+grep -E 'status=5[0-9][0-9]' /tmp/opencode/smoke-heroku.log                    # empty
+grep -E 'app\[web\.[0-9]+\].*(ERROR|Traceback|Failed to send)' /tmp/opencode/smoke-heroku.log  # empty
+```
+
+- [ ] Uploads and playback are browser-to-R2. In the browser network capture,
+      the media `PUT`/`GET` go to `*.r2.cloudflarestorage.com`, playback `GET`
+      is `206` with `Content-Range`, and the only API calls are small JSON
+      (`/upload-url`, `/confirm`, `/play`). Heroku router `bytes=` stays in the
+      low kilobytes: no media-sized request or response reaches the dyno.
+- [ ] Cleanup: delete the probe course (cascades lessons, exams, attempts,
+      enrollments and codes), the probe user, and the R2 object; confirm the
+      table counts and `courses/` keys match the pre-run baseline.
+
+## 11. Drill log
 
 _2026-11-24, ticket 27:_
 
@@ -334,6 +474,37 @@ _2026-11-24, ticket 27:_
   add-on was destroyed; the schedule and `b001` remained.
 - `SECRET_KEY` rotated: the pre-rotation access token returned 401 with the new
   key, a fresh login returned 200, and `/health` stayed 200.
-- Mail credential rotation is documented in §5; ticket 28 fixed the final
+- Mail credential rotation is documented in §7; ticket 28 fixed the final
   `SMTP_*` names and wired the Resend relay (ADR-0015). Media backups remain
   out of scope (ADR-0005).
+
+_2026-11-26, ticket 29 — ship smoke on release v22 (code `1e19831`):_
+
+- Full journey passed on `https://majlis.elsaeed.dev`: signup with a Gmail
+  alias → activation email from the verified Resend sender opened in the
+  operator's inbox → login → admin created a course and lesson → a 960,931-byte
+  MP3 uploaded directly to R2 (presigned PUT, HTTP 200, matching ETag) → the
+  teacher issued a join code as the student invite → student joined and the
+  admin approved → lesson played as an approved student (`currentTime` 3.37 s
+  of 60 s) → MCQ + essay exam submitted → essay graded 3/3, results published,
+  student saw **5 / 5**.
+- Direct-to-R2 proof from the browser network capture: upload PUT carried
+  960,931 bytes to `*.r2.cloudflarestorage.com`; playback GET returned `206`
+  with `Content-Range: bytes 0-960930/960931` and the same ETag; the API's
+  `upload-url` request/response were 29/609 bytes, `confirm` 116/548, and
+  `play` 483. Heroku's router logged 171 requests with a maximum response of
+  **1,355 bytes** — no media-sized body passed through the dyno.
+- Log gate over 11:11–12:09 UTC, bounded by the first and last lines of the
+  captured tail with `date -u` markers around it: zero `H12`/`H13`/`H15`/`H18`,
+  zero `status=5xx`, zero app `ERROR`/`Traceback`/`Failed to send` lines.
+  `/health` and the SPA stayed 200.
+- Cleanup restored the exact baseline: `users=1` (seeded admin),
+  `alembic_version=1`, zero in the other 13 public tables, and zero `courses/`
+  keys in R2. The probe user, course and local password/audio files were
+  deleted.
+- `/code-review` ran on the docs diff along the Standards and Spec axes. Every
+  finding was fixed or explicitly deferred with a reason in ticket 29's
+  comment; see §10 for the smoke procedure this run followed.
+- Deploy and rollback were **documented but not rehearsed** by decision: a v22
+  rollback would revert the config-only release that added `SMTP_*`, and we do
+  not rehearse downgrades in production. See §§2–3 for the commands and caveats.
