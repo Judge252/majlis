@@ -1,6 +1,6 @@
 # ADR-0002: Transcripts as Postgres TEXT fields (manual paste in MVP)
 
-Status: accepted
+Status: accepted (manual-paste/V2 clause superseded by ADR-0016)
 
 ## Context
 

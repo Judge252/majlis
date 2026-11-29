@@ -9,8 +9,8 @@ Single-context repo. Use these terms exactly as defined; do not drift to synonym
 - **Lesson = one recording session (درس / تسجيل):** one audio recording plus an optional description. Has title, date, optional pages range, one audio file, two transcript texts.
 - **Pages range:** optional per lesson, shown only for book-based courses. Books are not pre-split into chapters; where present, the range is the structure.
 - **Attachment (مرفق):** a handout file uploaded after its parent is created. Lesson attachments accept PDF or images (png/jpeg/webp); course attachments are PDF-only. On a book-based course exactly one course attachment may be designated the main book (الكتاب الأساسي); designating a new one silently replaces the old. Each file capped at 100MB.
-- **Transcript (voice):** TEXT pasted by admin/teacher containing what was said in the recording (manual MVP, e.g. via Whisper script). A DB column on lessons, not a file.
-- **Transcript (book):** TEXT pasted by admin/teacher containing the explained book pages for the lesson. A DB column on lessons, not a file.
+- **Transcript (voice):** what was said in the recording, produced automatically from the lesson's audio by a transcription workflow (Groq Whisper large-v3), never pasted by hand. Kept as a raw output and a corrected version; the corrected version is the one used for RAG and captions. A DB column on lessons, not a file.
+- **Transcript (book):** TEXT pasted by admin/teacher containing the book pages explained in the lesson, referenced by page number so an answer can point back to where a passage was covered. A DB column on lessons, not a file.
 - **Recording:** V1 = audio only (~100–150MB). Schema field `media_type` is generic so video can be added in V2 without migration, but V1 UI accepts audio only.
 
 ## People & access
@@ -45,11 +45,15 @@ Single-context repo. Use these terms exactly as defined; do not drift to synonym
 ## Knowledge & chat
 
 - **RAG core:** indexing + retrieval/answer over transcript TEXT from Postgres. No chat UI.
-- **Chunk:** ~800 tokens / ~150 overlap (CONFIG, not constants). Metadata: lesson_id, course_id, pages range, source_type (voice|book).
+- **Chunk:** ~800 tokens / ~150 overlap (CONFIG, not constants). Metadata: lesson_id, course_id, pages range, passage/segment IDs, source_type (voice|book).
 - **Collection:** one Qdrant collection per course.
 - **Chat:** per-course UI over the RAG core. Cites lesson title + pages. 30 queries/day/student, cached, graceful “AI busy”.
 - **Key vault:** provider API keys stored Fernet-encrypted in Postgres (never .env), round-robin least-recent skipping 429/5xx, Redis fast pointer, full usage log.
 - **Quality gate:** admin manually grades 20–30 eval answers before chat UI work starts.
+- **Caption track:** the corrected voice transcript aligned to the recording's timeline, so students can read what is said while listening; the teacher can edit it after generation.
+- **Book passage:** an identified slice of a lesson's book transcript (e.g. part of page 95). It is the unit used for RAG indexing and citation.
+- **Explanation link:** the association between a Book passage and the Caption segments in which the sheikh explained it. A passage may have several; the AI workflow proposes them and the teacher reviews.
+- **Generated question set:** a draft exam produced by AI from a course's content; the teacher reviews, edits and publishes it, and students see an ordinary exam.
 
 ## Milestones
 

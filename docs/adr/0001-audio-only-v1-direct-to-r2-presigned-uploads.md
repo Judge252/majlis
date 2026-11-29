@@ -1,6 +1,6 @@
 # ADR-0001: Audio-only V1, no transcoding, direct-to-R2 presigned uploads
 
-Status: accepted
+Status: accepted (worker-service clause superseded by ADR-0016)
 
 ## Context
 
