@@ -109,8 +109,6 @@ export const str = {
   searchCodesPlaceholder: 'ابحث في الرموز…',
   searchPendingPlaceholder: 'ابحث في الطلبات…',
   searchStudentsPlaceholder: 'ابحث عن طالب…',
-  // Ticket 24: vault card on the admin page (stub until tickets 10–12).
-  vaultCardHint: 'مفاتيح النماذج تُخزّن مشفّرة في قاعدة البيانات — الواجهة الكاملة تأتي مع بناء الخزنة.',
   formatPages: (from: string, to: string): string => `صفحات ${from} – ${to}`,
   // Ticket 19 codes repair: generate-form knobs + unblock-restore message.
   // Server defaults (50 uses / 7 days from CODE_DEFAULT_* in config.py) are
@@ -189,7 +187,51 @@ export const str = {
   joinNoteLabel: 'ملاحظة للشيخ (اختياري)',
   joinNotePlaceholder: 'اكتب ما يلزمني معرفته — أي اجتماع متوقع أو سؤال',
   joinToastSuccess: 'تم إرسال طلب الانضمام — بانتظار المراجعة',
+  // Ticket 01: the real key vault replaces the old stub.
+  vaultCardHint: 'مفاتيح النماذج تُخزّن مشفّرة في قاعدة البيانات — لا تظهر في الملفات أو الواجهة.',
+  vaultKeysTitle: 'مفاتيح المزوّدين',
+  vaultAddKey: 'إضافة مفتاح',
+  vaultRotate: 'تدوير المفتاح',
+  vaultTest: 'اختبار المفتاح',
+  vaultUsageTitle: 'سجل استخدام الذكاء الاصطناعي',
+  vaultProvider: 'المزوّد',
+  vaultModel: 'الطراز',
+  vaultKey: 'المفتاح',
+  vaultWeight: 'الوزن (لكسر التعادل)',
+  vaultQuota: 'الحد اليومي (فارغ = بلا حد)',
+  vaultActive: 'مفعّل',
+  vaultDisabled: 'معطّل',
+  vaultLastUsed: 'آخر استخدام',
+  vaultCooldown: 'فترة تهدئة',
+  vaultNoKeys: 'لا توجد مفاتيح مضافة بعد.',
+  vaultNoUsage: 'لا توجد مكالمات مسجّلة بعد.',
+  vaultAddTitle: 'إضافة مفتاح مزوّد',
+  vaultRotateTitle: 'تدوير مفتاح',
+  vaultTestDone: 'نجح الاختبار',
+  vaultTestFailed: 'فشل الاختبار',
+  vaultDeleteConfirm: 'سيُحذف المفتاح نهائيًا — هل أنت متأكد؟',
+  vaultKeyAdded: 'أُضيف المفتاح',
+  vaultKeyRotated: 'دُوّر المفتاح',
+  vaultKeyDeleted: 'حُذف المفتاح',
+  vaultKeyToggled: 'تغيّرت حالة المفتاح',
+  vaultTokens: 'الرموز',
+  vaultLatency: 'الزمن',
+  vaultDelete: 'حذف',
+  vaultLoadMore: 'تحميل المزيد',
+  vaultSkipReason: 'تم تجاوزه',
 } as const
+
+// Ticket 01: outcomes are a native DB enum; one Arabic label here keeps the
+// vault list and the usage log in agreement without a second hand-kept copy.
+export const llmOutcomeAr: Record<string, string> = {
+  success: 'نجح',
+  rate_limited: 'تجاوز المزوّد الحد',
+  provider_error: 'خطأ في المزوّد',
+  client_error: 'المفتاح أو الطراز مرفوض',
+  network_error: 'تعذّر الاتصال بالمزوّد',
+  skipped_cooldown: 'مُتجاوز — فترة تهدئة',
+  skipped_quota: 'مُتجاوز — استُنفد الحد اليومي',
+}
 
 // --- Error copy -------------------------------------------------------------
 //

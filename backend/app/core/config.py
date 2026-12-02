@@ -138,6 +138,14 @@ class Settings(BaseSettings):
     ATTACHMENT_MAX_FILE_BYTES: int = 100 * 1024 * 1024
     ADMIN_EMAIL: str | None = None
     ADMIN_PASSWORD: str | None = None
+    # Ticket 01 (ADR-0003/0006): the only provider-related secret in the
+    # environment. Comma-separated Fernet keys: the first encrypts, every key
+    # decrypts, so master-key rotation is a config change, not a data migration.
+    MASTER_ENCRYPTION_KEY: str = ""
+    LLM_KEY_COOLDOWN_SEC: int = 60
+    LLM_HTTP_TIMEOUT_SEC: float = 20.0
+    LLM_PROBE_MAX_TOKENS: int = 8
+    RATE_LIMIT_LLM_TEST_PER_MIN: int = 10
 
     def smtp_credentials(self) -> tuple[str, str] | None:
         """Credentials for SMTP auth, or None when the relay is unauthenticated.

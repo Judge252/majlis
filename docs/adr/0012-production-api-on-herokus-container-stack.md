@@ -95,6 +95,7 @@ that are secrets are generated or supplied out of band):
 | `S3_REGION` | `auto` |
 | `S3_BUCKET` | `majlis` |
 | `SECRET_KEY` | generated on the app, never committed |
+| `MASTER_ENCRYPTION_KEY` | Fernet master key for the vault (ticket 01): first key encrypts, comma-separated older keys decrypt; generated on the app, never committed (ADR-0018) |
 
 `DATABASE_URL` and `REDIS_URL` are attached by Heroku Postgres and the
 Key-Value Store. `S3_ACCESS_KEY_ID`/`S3_SECRET_ACCESS_KEY` are the R2 token

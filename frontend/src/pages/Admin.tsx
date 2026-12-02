@@ -292,32 +292,7 @@ function LessonCreateForm() {
   )
 }
 
-// Strict STUB — no API exists (tickets 10–12 NOT built). Zero fetch calls.
-export function VaultStubPage() {
-  return (
-    <main className="mx-auto w-full max-w-4xl px-4 pt-28 sm:px-6">
-      <h1 className="font-heading text-2xl font-bold">{str.vault}</h1>
-      <p className="card mt-3 rounded-2xl border p-4 text-sm" style={{ borderColor: 'var(--gold)' }}>
-        {str.stubNote} — لا مفاتيح في الواجهة أو .env أبدًا (تُخزّن مشفّرة في Postgres لاحقًا).
-      </p>
-      <div className="card mt-3 rounded-2xl p-5 opacity-80" aria-disabled="true">
-        <div className="grid gap-2 text-sm">
-          <div className="flex justify-between rounded-xl border px-3 py-2" style={{ borderColor: 'var(--border)' }}>
-            <span>Groq · llama-3 · ••••</span>
-            <span className="muted-t">نشط · آخر استخدام قبل ساعتين</span>
-          </div>
-          <div className="flex justify-between rounded-xl border px-3 py-2" style={{ borderColor: 'var(--border)' }}>
-            <span>Gemini · embeddings · ••••</span>
-            <span className="muted-t">معطّل</span>
-          </div>
-        </div>
-        <button type="button" disabled className="btn-primary transition-ui mt-3 rounded-xl px-5 py-1.5">
-          إضافة مفتاح (معطّل)
-        </button>
-      </div>
-    </main>
-  )
-}
+// Ticket 01: the vault is now a real admin surface (see pages/Vault.tsx).
 
 // Ticket 24: the per-course chat route is REMOVED until ticket 12 ships.
 // The RAG core, key vault and manual quality gate do not exist yet, so a

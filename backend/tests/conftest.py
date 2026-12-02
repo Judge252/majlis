@@ -44,6 +44,14 @@ async def flush_rate_limits() -> None:
         pass
 
 
+@pytest.fixture(autouse=True)
+def llm_master_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A throwaway Fernet master key per test; no real secret is needed."""
+    from cryptography.fernet import Fernet
+
+    monkeypatch.setenv("MASTER_ENCRYPTION_KEY", Fernet.generate_key().decode())
+
+
 @pytest_asyncio.fixture
 async def client(monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[AsyncClient]:
     await flush_rate_limits()

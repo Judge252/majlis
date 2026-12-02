@@ -76,6 +76,38 @@ async def active_invite_token_hash(email: str) -> str | None:
         return result.scalars().first()
 
 
+async def create_llm_key(
+    *,
+    secret: str = "gsk_default-secret-1234",
+    provider: object = None,
+    model: str = "llama-3.3-70b-versatile",
+    weight: int = 1,
+    is_active: bool = True,
+    quota: int | None = None,
+    last_used_at: Any = None,
+    cooldown_until: Any = None,
+) -> str:
+    """Insert a vault row straight into Postgres (no public create API in the test)."""
+    from app.core.llm.crypto import encrypt_key, key_hint
+    from app.models.llm_key import LlmApiKey, LlmProvider
+
+    async with open_db_session() as session:
+        key = LlmApiKey(
+            provider=provider or LlmProvider.groq,
+            model=model,
+            encrypted_key=encrypt_key(secret),
+            key_hint=key_hint(secret),
+            weight=weight,
+            is_active=is_active,
+            quota=quota,
+            last_used_at=last_used_at,
+            cooldown_until=cooldown_until,
+        )
+        session.add(key)
+        await session.commit()
+        return str(key.id)
+
+
 async def login(client: AsyncClient, email: str, password: str) -> dict[str, Any]:
     r = await client.post("/api/v1/auth/login", json={"email": email, "password": password})
     assert r.status_code == 200, r.text

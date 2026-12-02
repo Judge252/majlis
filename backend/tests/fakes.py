@@ -2,8 +2,15 @@
 
 FakeStorage mirrors the StorageClient protocol in memory: presigned URLs are
 synthetic, objects land via ``objects.add`` (use ``put_object`` to also record
-a size), no network is touched.
+a size), no network is touched. FakeProviderClient mirrors the vault's
+``get_llm_provider_clients`` seam: outcomes are keyed by the decrypted secret,
+so a test can make one key fail and another succeed without any network call.
 """
+
+from typing import Literal
+
+from app.core.llm.providers import ProviderFailure, ProviderOp, ProviderResult
+from app.models.llm_key import LlmCallOutcome
 
 
 class FakeStorage:
@@ -52,3 +59,28 @@ class FakeStorage:
             "playback_url": f"https://fake-r2/{key}?sig=get&disp={disp}&file={safe}",
             "expires_in": expires_in,
         }
+
+
+class FakeProviderClient:
+    """Provider seam fake: no network, deterministic per-key outcomes."""
+
+    op_kind: Literal["chat", "embed"] = "chat"
+
+    def __init__(
+        self,
+        outcomes: dict[str, LlmCallOutcome] | None = None,
+        default: LlmCallOutcome = LlmCallOutcome.success,
+    ) -> None:
+        self.outcomes = outcomes or {}
+        self.default = default
+        self.seen: list[tuple[str, str]] = []  # (model, plaintext key)
+        self.ops: list[ProviderOp] = []
+
+    async def call(self, op: ProviderOp, api_key: str) -> ProviderResult:
+        model = op.model
+        self.ops.append(op)
+        self.seen.append((model, api_key))
+        outcome = self.outcomes.get(api_key, self.default)
+        if outcome != LlmCallOutcome.success:
+            raise ProviderFailure(outcome, f"provider rejected key ending {api_key[-4:]}")
+        return ProviderResult(tokens_in=4, tokens_out=2)

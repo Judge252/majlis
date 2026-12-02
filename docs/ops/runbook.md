@@ -24,8 +24,8 @@ heroku logs --tail -a majlis-elsaeed-api
 
 Config vars: `APP_ENV=prod`, `FRONTEND_URL`, `CORS_ORIGINS`,
 `RATE_LIMIT_CLIENT_IP_SOURCE=xff_rightmost`, `DATABASE_SSL_REQUIRED=1`,
-`REDIS_SSL_CERT_REQS=none`, `S3_*`, `SECRET_KEY`, `ADMIN_EMAIL`,
-`ADMIN_PASSWORD` and `SMTP_*` (see §7). `DATABASE_URL` and `REDIS_URL` are
+`REDIS_SSL_CERT_REQS=none`, `S3_*`, `SECRET_KEY`, `MASTER_ENCRYPTION_KEY`,
+`ADMIN_EMAIL`, `ADMIN_PASSWORD` and `SMTP_*` (see §7). `DATABASE_URL` and `REDIS_URL` are
 attached by Heroku. Config changes restart the web dyno; a release command
 (`alembic upgrade head`) runs first, and a failing release keeps the previous
 version live.

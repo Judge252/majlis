@@ -578,6 +578,31 @@
       "id": "validation_blank_name",
       "detail": "Value error, Name must not be blank.",
       "ar": "الاسم لا يمكن أن يكون فارغًا"
+    },
+    {
+      "id": "llm_key_not_found",
+      "detail": "Provider key not found.",
+      "ar": "مفتاح المزوّد غير موجود"
+    },
+    {
+      "id": "llm_all_keys_unavailable",
+      "detail": "All AI provider keys are exhausted or disabled.",
+      "ar": "خدمة الذكاء الاصطناعي غير متاحة حاليًا — عُد لاحقًا"
+    },
+    {
+      "id": "llm_master_key_missing",
+      "detail": "Master encryption key is not configured.",
+      "ar": "مفتاح التشفير الرئيسي غير مُعدّ — راجع إعدادات الخادم"
+    },
+    {
+      "id": "llm_master_key_invalid",
+      "detail": "Master encryption key is invalid.",
+      "ar": "مفتاح التشفير الرئيسي غير صالح — راجع إعدادات الخادم"
+    },
+    {
+      "id": "llm_provider_unsupported",
+      "detail": "Provider is not supported.",
+      "ar": "مزوّد الخدمة غير مدعوم"
     }
   ]
 }

@@ -6,6 +6,7 @@ from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.llm.providers import ProviderClient
 from app.core.security import decode_token
 from app.core.storage_client import Aioboto3StorageClient, StorageClient, build_s3_client_kwargs
 from app.models.user import Role, User
@@ -83,3 +84,13 @@ async def get_storage_client(request: Request) -> AsyncGenerator[StorageClient]:
 
 
 StorageDep = Annotated[StorageClient, Depends(get_storage_client)]
+
+
+async def get_llm_provider_clients() -> dict[str, ProviderClient]:
+    """Provider registry seam; tests override it with in-memory fakes."""
+    from app.core.llm.providers import build_provider_clients
+
+    return build_provider_clients()
+
+
+LlmClientsDep = Annotated[dict[str, ProviderClient], Depends(get_llm_provider_clients)]

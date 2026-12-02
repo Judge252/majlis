@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from app.api.v1.endpoints import (
+    admin_llm_keys,
     attachments,
     attempts,
     auth,
@@ -16,6 +17,7 @@ from app.api.v1.endpoints import (
 
 api_router = APIRouter()
 api_router.include_router(auth.router)
+api_router.include_router(admin_llm_keys.router)
 api_router.include_router(invites.router)
 api_router.include_router(dashboard.router)
 api_router.include_router(courses.router)

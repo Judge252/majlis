@@ -23,6 +23,11 @@ describe('i18n detail mapping', () => {
     expect(localizeDetail('Upload not found. Retry with a fresh upload URL.')).toMatch(/رابط رفع جديد/)
     expect(localizeDetail('Too many requests. Try again in a minute.')).toMatch(/أعد المحاولة/)
   })
+  it('maps the AI busy detail to Arabic without telling the user to retry', () => {
+    const msg = localizeDetail('All AI provider keys are exhausted or disabled.')
+    expect(msg).toMatch(/غير متاحة حاليًا/)
+    expect(msg).not.toMatch(/حاول مجددًا|أعد المحاولة/)
+  })
   it('maps login failures to actionable Arabic', () => {
     expect(localizeDetail('Incorrect email or password.')).toMatch(/غير صحيحة/)
     expect(localizeDetail('Please verify your email before logging in.')).toMatch(/لم تُفعّل/)

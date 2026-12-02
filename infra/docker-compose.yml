@@ -84,6 +84,13 @@ services:
       # First-admin bootstrap (seeded on API startup; no-op when unset).
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      # Ticket 01 (ADR-0003/0018): master Fernet key for the provider vault.
+      # From the shell or infra/.env, never hardcoded here. Without it the
+      # vault refuses to encrypt/decrypt at use time (no boot-time failure).
+      MASTER_ENCRYPTION_KEY: ${MASTER_ENCRYPTION_KEY:-}
+      LLM_KEY_COOLDOWN_SEC: ${LLM_KEY_COOLDOWN_SEC:-60}
+      LLM_HTTP_TIMEOUT_SEC: ${LLM_HTTP_TIMEOUT_SEC:-20}
+      RATE_LIMIT_LLM_TEST_PER_MIN: ${RATE_LIMIT_LLM_TEST_PER_MIN:-10}
       # Seam 3 storage (ticket 05): Cloudflare R2 credentials come from the
       # shell environment (or an `infra/.env` file) — never hardcoded here.
       # R2 CORS (set once in the Cloudflare dashboard for the bucket).

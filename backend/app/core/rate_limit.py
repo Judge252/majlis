@@ -63,6 +63,9 @@ LIMITED_ENDPOINTS: dict[str, int] = {
     "/api/v1/invites": settings.RATE_LIMIT_INVITE_PER_MIN,
     "/api/v1/invites/accept": settings.RATE_LIMIT_INVITE_PER_MIN,
     "/api/v1/enrollments/join": settings.RATE_LIMIT_JOIN_PER_MIN,
+    # Ticket 01: a probe makes a real, billable provider call. Keyed on the
+    # client exactly like every other bucket (ADR-0011), not on the admin id.
+    "/api/v1/admin/llm-keys/test": settings.RATE_LIMIT_LLM_TEST_PER_MIN,
 }
 
 

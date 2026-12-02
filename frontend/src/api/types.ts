@@ -257,3 +257,66 @@ export type CourseAttachmentOut = {
   is_main_book: boolean
   created_at: string
 }
+
+// Ticket 01: key vault. The backend never sends a decrypted key — only the
+// last four characters of the plaintext, stored at add/rotate time.
+export type LlmProvider = 'groq' | 'openrouter' | 'gemini'
+export type LlmOutcome =
+  | 'success'
+  | 'rate_limited'
+  | 'provider_error'
+  | 'client_error'
+  | 'network_error'
+  | 'skipped_cooldown'
+  | 'skipped_quota'
+export type LlmPurpose = 'test' | 'generation' | 'embedding' | 'transcription' | 'correction'
+
+export type LlmKeyOut = {
+  id: string
+  provider: LlmProvider
+  model: string
+  key_hint: string
+  weight: number
+  is_active: boolean
+  quota: number | null
+  last_used_at?: string | null
+  cooldown_until?: string | null
+  created_at: string
+}
+export type LlmKeyListOut = { keys: LlmKeyOut[] }
+
+export type LlmTestOut = {
+  ok: boolean
+  call_id: string
+  provider: LlmProvider
+  key_hint: string | null
+  model: string | null
+  outcome: LlmOutcome | null
+  latency_ms: number | null
+  tokens_in: number | null
+  tokens_out: number | null
+  error: string | null
+  skipped: Array<{
+    key_id: string
+    key_hint: string
+    outcome: LlmOutcome
+    latency_ms: number | null
+    error: string | null
+  }>
+}
+
+export type LlmUsageOut = {
+  id: string
+  call_id: string
+  key_id: string | null
+  provider: LlmProvider
+  model: string
+  purpose: LlmPurpose
+  outcome: LlmOutcome
+  tokens_in: number | null
+  tokens_out: number | null
+  latency_ms: number | null
+  error: string | null
+  created_at: string
+}
+export type LlmUsageListOut = { entries: LlmUsageOut[] }

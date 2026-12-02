@@ -13,7 +13,8 @@ import { CourseManagePage } from './pages/CourseManage'
 import { LessonManagePage } from './pages/LessonManage'
 import { CodesQueuePage } from './pages/CodesQueue'
 import { CourseExamsPage, EssayGradingPage, ExamDetailManagePage, GradebookPage } from './pages/ExamAuthor'
-import { AdminPage, VaultStubPage } from './pages/Admin'
+import { AdminPage } from './pages/Admin'
+import { VaultPage } from './pages/Vault'
 
 export default function App() {
   return (
@@ -44,7 +45,7 @@ export default function App() {
         <Route path="/teach/exams/:examId/essays" element={<RequireWriter><EssayGradingPage /></RequireWriter>} />
 
         <Route path="/admin" element={<RequireAdmin><AdminPage /></RequireAdmin>} />
-        <Route path="/admin/vault" element={<RequireAdmin><VaultStubPage /></RequireAdmin>} />
+        <Route path="/admin/vault" element={<RequireAdmin><VaultPage /></RequireAdmin>} />
 
         <Route path="*" element={<NotFoundPage />} />
       </Routes>

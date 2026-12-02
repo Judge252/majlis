@@ -102,7 +102,7 @@ describe('AdminPage invite lifecycle', () => {
     expect(screen.getByText('revoked@example.com')).toBeInTheDocument()
   })
 
-  it('links to the key vault stub from the admin page', async () => {
+  it('links to the key vault from the admin page', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {

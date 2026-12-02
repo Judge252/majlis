@@ -7,6 +7,14 @@ from .enrollment_code import EnrollmentCode
 from .exam import Exam, ShowResultMode
 from .lesson import Lesson, LessonMediaType, LessonStatus
 from .lesson_attachment import LessonAttachment
+from .llm_key import (
+    ATTEMPTED_OUTCOMES,
+    LlmApiKey,
+    LlmCallOutcome,
+    LlmProvider,
+    LlmPurpose,
+    LlmUsageLog,
+)
 from .question import Question, QuestionType
 from .teacher_invite import TeacherInvite
 from .user import Role, User
@@ -21,11 +29,17 @@ __all__ = [
     "Enrollment",
     "EnrollmentCode",
     "EnrollmentStatus",
+    "ATTEMPTED_OUTCOMES",
     "Exam",
     "Lesson",
     "LessonAttachment",
     "LessonMediaType",
     "LessonStatus",
+    "LlmApiKey",
+    "LlmCallOutcome",
+    "LlmProvider",
+    "LlmPurpose",
+    "LlmUsageLog",
     "Question",
     "QuestionType",
     "Role",
