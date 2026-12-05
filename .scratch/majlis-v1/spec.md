@@ -66,7 +66,7 @@ Modules and interfaces:
 - Identity module exposes current-user, role check (admin/teacher/student), course-membership check (approved or not).
 - Enrollment exposes code generation/validation/consumption with expiry/uses/audit, plus approval transition pending → approved/rejected/blocked.
 - Course module: Course has title/description/optional single book ref + organization_id reserved for future multi-org. Kind is fixed at creation, derived from whether a book name was stored. Lesson has title, date, optional description, optional pages range (book-based courses only), audio ref, media_type (generic, audio-only in V1 UI), transcript_voice TEXT, transcript_book TEXT, processing status.
-- Storage contract: browser PUTs audio directly to R2 via short-lived presigned URL (~100–150MB files); client confirms; API verifies object exists then marks lesson ready; failure = retry with a fresh URL. Attachments reuse the same pattern (upload-url → PUT → confirm): course attachments PDF-only, lesson attachments PDF or images (png/jpeg/webp), each file capped at 100MB (client pre-check plus server verify at confirm). Serve via short-lived signed URLs with Range support; single private bucket with course/lesson prefix. No ffmpeg, no compression, no background worker service in Compose.
+- Storage contract: browser PUTs audio directly to R2 via short-lived presigned URL (~100–150MB files); client confirms; API verifies object exists then marks lesson ready; failure = retry with a fresh URL. Attachments reuse the same pattern (upload-url → PUT → confirm): course attachments PDF-only, lesson attachments PDF or images (png/jpeg/webp), each file capped at 100MB (client pre-check plus server verify at confirm). Serve via short-lived signed URLs with Range support; single private bucket with course/lesson prefix. Superseded by ADR-0016/0017: confirming audio enqueues a Celery transcription job; ffmpeg normalizes and splits audio into temporary local chunks (no transcoding of the stored recording, no compression of media at the edge). The original stays one R2 object.
 - Exam authoring contract: Exam has course + nullable lesson, attempts, duration, open/close window, show-result mode immediate/after-publish, pass score. Question has type MCQ/TF/essay with options/correct/max_score.
 - Taking contract: Attempt has score, per-question grades, feedback, published flag. MCQ/TF auto-scored on submit; essay left pending for manual grade + feedback text.
 - Gradebook is a read projection over attempts; CSV export is a representation, not separate storage.
@@ -74,7 +74,7 @@ Modules and interfaces:
 - Chat contract: per-course UI, citations shown (lesson title + pages), 30 queries/day/student, response caching, graceful “AI busy” error. Prompt enforces Arabic-first, sources-only, refuse otherwise.
 - Key vault: provider/model/encrypted key/weight/active/quota/last_used stored in Postgres encrypted at rest (Fernet), decrypt only in worker memory, rotation by least-recently-used skipping 429/5xx, full usage log with tokens/latency/error, Redis caches rotation pointer for speed. Master encryption key only secret in env; no provider keys in .env ever.
 - API style: async FastAPI, async Postgres access, Alembic migrations, JWT short access + long refresh. Arabic-first in frontend: user-facing error messages are localized in the frontend; backend messages stay English, and backend-sent emails keep Arabic bodies per the ticket-01 pattern.
-- Deployment: Docker Compose services api + postgres + qdrant + redis + reverse-proxy (no worker). Frontend static build via Cloudflare Pages (fallback static via Nginx). Redis is used for rate-limiting, chat cache, and rotation pointer.
+- Deployment: Docker Compose services api + worker + postgres + qdrant + redis + reverse-proxy (ADR-0017). Production adds a billable Heroku `worker` process type beside `web` (same image, ffmpeg included). Frontend static build via Cloudflare Pages (fallback static via Nginx). Redis is used for rate-limiting, chat cache, rotation pointer, the Celery broker/result backend and versioned caption rendering.
 - Rejected vs blocked semantics: rejected = soft, may re-apply with new code; blocked = per-course ban, cannot rejoin that course; platform ban admin-only.
 - Role/enrollment split: role grants capabilities platform-wide; enrollment grants trust per course. Inviting an existing student promotes that account to teacher (history preserved); any verified user may join any course via code + approval, including teachers studying with other teachers.
 - Lesson upload in V1 admin-only; teacher-upload is V2 to bound scope.
@@ -87,7 +87,7 @@ Technical clarifications:
 - TLS terminates at the Cloudflare edge: Pages serves the SPA (`majlis.elsaeed.dev`) and Heroku terminates for the API (ADR-0012, ADR-0013). The compose stack keeps its own reverse proxy for local parity.
 
 Schema sketch (decision-rich, from design discussion):
-- users, teacher_invites, courses, lessons (with audio ref, media_type, transcript_voice TEXT, transcript_book TEXT), enrollment_codes with uses/expiry/audit, enrollments with status pending/approved/rejected/blocked, exams, questions, attempts, attempt_answers, grades projection, llm_api_keys encrypted, llm_usage_log, chat_cache, rag_chunks metadata.
+- users, teacher_invites, courses, lessons (audio ref, media_type, worker-owned transcript_voice/transcript_raw TEXT, pasted transcript_book TEXT, independent transcription_status/error/job_id, captions_version), caption_segments (ordered timing + text, source of truth for WebVTT), enrollment_codes with uses/expiry/audit, enrollments with status pending/approved/rejected/blocked, exams, questions, attempts, attempt_answers, grades projection, llm_api_keys encrypted, llm_usage_log (audit) + llm_key_daily_usage (atomic quota counter), chat_cache, rag_chunks metadata.
 
 ## Testing Decisions
 
@@ -106,9 +106,8 @@ Prior art: greenfield, no existing tests. Start with API-level behavior tests pe
 ## Out of Scope
 
 - Video upload UI and all transcoding/compression (V2; schema media_type reserved, no migration needed).
-- Background worker service (removed with the transcode pipeline).
-- Word-level timestamps (“minute X”) — V2 after word segments.
-- Automatic Whisper/agent transcription pipeline — V1 manual paste; auto is V2.
+- Video transcoding/compression and word-level timestamps (“minute X”) — V2.
+- Superseded by ADR-0016/0017: the earlier "background worker service" and "automatic Whisper pipeline is V2" exclusions. V1 now ships automatic transcription on upload confirm plus a worker process; only manual *book* text remains pasted (voice text is worker-owned).
 - Teacher self-upload UI beyond admin — V2.
 - Multi-organization SaaS, HLS streaming, video multi-bitrate, shuffle/proctoring, mobile native app, public course discovery.
 - Unlimited retention guarantees beyond R2.

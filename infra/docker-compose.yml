@@ -49,7 +49,9 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    environment:
+    # Ticket 02: worker shares exactly the API's environment (vault key,
+    # bucket, broker); one anchor so the two can never drift.
+    environment: &api-env
       DATABASE_URL: postgresql+asyncpg://majlis:majlis@postgres:5432/majlis
       REDIS_URL: redis://redis:6379/0
       # Ticket 22 (ADR-0009): compose is the production unit — the interactive
@@ -91,6 +93,7 @@ services:
       LLM_KEY_COOLDOWN_SEC: ${LLM_KEY_COOLDOWN_SEC:-60}
       LLM_HTTP_TIMEOUT_SEC: ${LLM_HTTP_TIMEOUT_SEC:-20}
       RATE_LIMIT_LLM_TEST_PER_MIN: ${RATE_LIMIT_LLM_TEST_PER_MIN:-10}
+      RATE_LIMIT_UPLOAD_PER_MIN: ${RATE_LIMIT_UPLOAD_PER_MIN:-5}
       # Seam 3 storage (ticket 05): Cloudflare R2 credentials come from the
       # shell environment (or an `infra/.env` file) — never hardcoded here.
       # R2 CORS (set once in the Cloudflare dashboard for the bucket).
@@ -122,6 +125,27 @@ services:
       timeout: 5s
       retries: 10
       start_period: 30s
+
+  worker:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment: *api-env
+    # One process per dyno/container: the task itself is async internally, so
+    # more concurrency would only add competing ffmpeg processes. The queue
+    # config sets acks_late and prefetch=1.
+    command:
+      - celery
+      - -A
+      - app.worker.celery_app:celery_app
+      - worker
+      - --loglevel=info
+      - --concurrency=1
 
   frontend:
     build:

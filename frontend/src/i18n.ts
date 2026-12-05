@@ -219,6 +219,21 @@ export const str = {
   vaultDelete: 'حذف',
   vaultLoadMore: 'تحميل المزيد',
   vaultSkipReason: 'تم تجاوزه',
+  // Ticket 02: transcription is a second status axis beside media readiness.
+  captionsLabel: 'النصوص المصاحبة للتسجيل',
+  transcriptionPending: 'التفريغ بانتظار التسجيل',
+  transcriptionProcessing: 'جارٍ تفريغ التسجيل…',
+  transcriptionReady: 'التفريغ جاهز',
+  transcriptionFailed: 'تعذّر التفريغ',
+  retryTranscription: 'إعادة التفريغ',
+  captionEditorTitle: 'تفريغ الدرس (قابل للتحرير)',
+  captionEditorHint: 'عدّل النص وتوقيع كل مقطع — سيرى الطلاب التغيير فورًا.',
+  captionAdd: 'إضافة مقطع',
+  captionRemove: 'حذف المقطع',
+  captionStart: 'البداية (ثانية)',
+  captionEnd: 'النهاية (ثانية)',
+  captionSave: 'حفظ التفريغ',
+  captionsSaved: 'حُفظ التفريغ',
 } as const
 
 // Ticket 01: outcomes are a native DB enum; one Arabic label here keeps the
@@ -277,6 +292,24 @@ export function detailById(id: string): string {
 
 /** The 429 message — one copy, shared by the toast and the inline error. */
 export const rateLimitedMessage = detailById('rate_limited')
+
+// Ticket 02: a failed job stores a machine code (native PG enum) in the
+// lesson payload. The Arabic lives with the other backend-copy in details.json
+// so the contract test covers a new code the moment it is added.
+const transcriptionMessages = details.transcription_errors as Record<string, string>
+
+export function transcriptionErrorAr(code: string | null | undefined): string {
+  return (code && transcriptionMessages[code]) || str.transcriptionFailed
+}
+
+// One wording per transcription state, shared by the student page and the
+// writer panel so the same status can never show two labels.
+export function transcriptionStatusAr(status: string | undefined): string {
+  if (status === 'processing') return str.transcriptionProcessing
+  if (status === 'ready') return str.transcriptionReady
+  if (status === 'failed') return str.transcriptionFailed
+  return str.transcriptionPending
+}
 
 // Ticket 23: one Arabic label per invite status, shared by the admin list and
 // the acceptance page so the same invite can never show two wordings. The

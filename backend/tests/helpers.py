@@ -50,6 +50,68 @@ async def create_user_in_db(
         return str(user.id)
 
 
+async def set_lesson_transcript_in_db(
+    lesson_id: str,
+    *,
+    voice: str = "",
+    book: str = "",
+) -> None:
+    """Seed transcript text directly: the API no longer accepts it (ticket 02
+    makes ``transcript_voice`` a transcription output, not a client field)."""
+    from app.models.lesson import Lesson
+
+    async with open_db_session() as session:
+        await session.execute(
+            update(Lesson)
+            .where(Lesson.id == uuid.UUID(lesson_id))
+            .values(transcript_voice=voice, transcript_book=book)
+        )
+        await session.commit()
+
+
+async def seed_captions_in_db(
+    lesson_id: str,
+    segments: list[tuple[int, int, str]],
+    *,
+    status: str = "ready",
+    raw: str = "",
+    error: str | None = None,
+) -> None:
+    """Insert caption rows + transcription state directly (worker output)."""
+    from app.models.lesson import (
+        CaptionSegment,
+        Lesson,
+        TranscriptionErrorCode,
+        TranscriptionStatus,
+    )
+
+    async with open_db_session() as session:
+        await session.execute(
+            update(Lesson)
+            .where(Lesson.id == uuid.UUID(lesson_id))
+            .values(
+                transcription_status=TranscriptionStatus(status),
+                transcription_error=(
+                    TranscriptionErrorCode(error) if error is not None else None
+                ),
+                transcript_raw=raw,
+                transcript_voice=" ".join(text for _, _, text in segments),
+                captions_version=1,
+            )
+        )
+        for position, (start_ms, end_ms, text) in enumerate(segments):
+            session.add(
+                CaptionSegment(
+                    lesson_id=uuid.UUID(lesson_id),
+                    position=position,
+                    start_ms=start_ms,
+                    end_ms=end_ms,
+                    text=text,
+                )
+            )
+        await session.commit()
+
+
 async def expire_invite_in_db(email: str) -> None:
     """Force the active invite for an email to be expired."""
     from app.models.teacher_invite import TeacherInvite

@@ -7,6 +7,9 @@
 build:
   docker:
     web: backend/Dockerfile
+    # Ticket 02 (ADR-0016/0017): same image, a second process type. It is a
+    # separate billable dyno; the web dyno never runs transcription inline.
+    worker: backend/Dockerfile
 
 release:
   # `image: web` names the built image the release phase runs in; without it
@@ -23,3 +26,4 @@ run:
   # 95 s lets the router initiate every close. No --proxy-headers: nothing
   # in the app trusts forwarded scheme/proto.
   web: uvicorn app.main:app --host 0.0.0.0 --port $PORT --timeout-keep-alive 95 --timeout-graceful-shutdown 20
+  worker: celery -A app.worker.celery_app:celery_app worker --loglevel=info --concurrency=1

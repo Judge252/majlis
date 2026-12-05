@@ -19,6 +19,7 @@ import {
   openAttachmentFile,
   putFileToUrl,
 } from '../features/courses/helpers'
+import { CaptionEditor } from '../components/CaptionEditor'
 import { LessonBadge } from '../components/Badges'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { DropZone } from '../components/DropZone'
@@ -68,7 +69,6 @@ export function LessonManagePage() {
         lesson_date: draft.lesson_date,
         pages_from: draft.pages_from,
         pages_to: draft.pages_to,
-        transcript_voice: draft.transcript_voice,
         transcript_book: draft.transcript_book,
       }),
     onSuccess: () => {
@@ -132,6 +132,10 @@ export function LessonManagePage() {
               }}
               onDeleteRequest={() => setConfirmDelete(true)}
             />
+          </section>
+          <section aria-label="التفريغ والنصوص" className="card mt-4 rounded-2xl p-5">
+            <h2 className="font-heading mb-2 font-bold">{str.captionEditorTitle}</h2>
+            <CaptionEditor lesson={lesson.data} />
           </section>
           <section aria-label="مرفقات الدرس" className="card mt-4 rounded-2xl p-5">
             <h2 className="font-heading mb-2 font-bold">مرفقات الدرس (PDF/صور)</h2>
@@ -318,16 +322,6 @@ function LessonInfoForm({
           </>
         )}
       </div>
-      <label>
-        <span className="mb-1 block text-sm">نص ما قيل (صوت)</span>
-        <textarea
-          value={draft.transcript_voice ?? ''}
-          onChange={(e) => setDraft({ ...draft, transcript_voice: e.target.value })}
-          rows={5}
-          className={fieldCls}
-          style={fieldStyle}
-        />
-      </label>
       <label>
         <span className="mb-1 block text-sm">نص صفحات الكتاب</span>
         <textarea

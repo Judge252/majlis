@@ -172,7 +172,6 @@ function NewLessonForm({
   const [lessonDate, setLessonDate] = useState('')
   const [pagesFrom, setPagesFrom] = useState('')
   const [pagesTo, setPagesTo] = useState('')
-  const [voice, setVoice] = useState('')
   const [book, setBook] = useState('')
   const [err, setErr] = useState<string | null>(null)
 
@@ -184,7 +183,6 @@ function NewLessonForm({
         lesson_date: lessonDate || undefined,
         pages_from: hasBook && pagesFrom ? Number(pagesFrom) : undefined,
         pages_to: hasBook && pagesTo ? Number(pagesTo) : undefined,
-        transcript_voice: voice || undefined,
         transcript_book: book || undefined,
         media_type: 'audio',
       }),
@@ -241,10 +239,6 @@ function NewLessonForm({
             </>
           )}
         </div>
-        <label>
-          <span className="mb-1 block text-sm">نص ما قيل (صوت)</span>
-          <textarea value={voice} onChange={(e) => setVoice(e.target.value)} rows={4} className={fieldCls} style={fieldStyle} />
-        </label>
         <label>
           <span className="mb-1 block text-sm">نص صفحات الكتاب</span>
           <textarea value={book} onChange={(e) => setBook(e.target.value)} rows={4} className={fieldCls} style={fieldStyle} />

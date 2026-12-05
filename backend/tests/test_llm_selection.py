@@ -10,7 +10,14 @@ from datetime import UTC, datetime, timedelta
 from httpx import AsyncClient
 from sqlalchemy import select, update
 
-from app.models.llm_key import LlmApiKey, LlmCallOutcome, LlmProvider, LlmUsageLog
+from app.models.llm_key import (
+    LlmApiKey,
+    LlmCallOutcome,
+    LlmKeyDailyUsage,
+    LlmProvider,
+    LlmUsageLog,
+)
+from app.repositories.llm_key_repository import llm_key_repository
 from app.services import llm_key_service
 from tests.fakes import FakeProviderClient
 from tests.helpers import create_llm_key, open_db_session
@@ -125,6 +132,33 @@ async def test_quota_exhaustion_skips_the_key_and_skips_do_not_consume_quota(
     assert len(skips) == 2
     assert all(row.key_id is not None for row in skips)
     assert len([row for row in rows if row.outcome == LlmCallOutcome.success]) == 3
+
+
+async def test_daily_quota_reservation_is_atomic(client: AsyncClient) -> None:
+    """The counter, not the audit log, owns the quota decision (ticket 02).
+
+    Two callers that both read "0 of 1 used" cannot both pass: the conditional
+    upsert gives exactly one a row and the other nothing.
+    """
+    await create_llm_key(secret="gsk_aaaa-1111", quota=1)
+
+    async with open_db_session() as db:
+        candidates = await llm_key_repository.candidates(db, LlmProvider.groq)
+        key = candidates[0][0]
+        assert candidates[0][1] == 0
+        assert await llm_key_repository.reserve_quota(db, key)
+        await db.commit()
+
+    async with open_db_session() as db:
+        candidates = await llm_key_repository.candidates(db, LlmProvider.groq)
+        assert candidates[0][1] == 1
+        assert not await llm_key_repository.reserve_quota(db, candidates[0][0])
+        await db.rollback()
+
+    async with open_db_session() as db:
+        usage = (await db.execute(select(LlmKeyDailyUsage))).scalars().all()
+        assert len(usage) == 1
+        assert usage[0].attempted == 1
 
 
 async def test_disabled_key_is_never_considered(client: AsyncClient) -> None:

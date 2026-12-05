@@ -12,7 +12,9 @@ diagnostic kept for the admin log is redacted on every surface: response
 body, URL and transport exception text.
 """
 
-from dataclasses import dataclass
+import asyncio
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal, Protocol
 from urllib.parse import quote
 
@@ -23,20 +25,41 @@ from app.models.llm_key import LlmCallOutcome
 
 
 @dataclass(frozen=True)
-class ProviderOp:
-    """A provider-agnostic request. Ticket 02 extends ``kind`` with
-    ``transcribe``; callers and the usage log need no change."""
+class ProviderSegment:
+    """One timed caption line returned by a speech-to-text provider."""
 
-    kind: Literal["chat", "embed"]
-    model: str
+    start: float
+    end: float
     text: str
+
+
+@dataclass(frozen=True)
+class ProviderOp:
+    """A provider-agnostic request.
+
+    ``chat`` and ``embed`` use ``text``; ``transcribe`` uses ``audio_path``.
+    Every field a caller does not need keeps a safe default so the ticket-01
+    probe call sites stay unchanged.
+    """
+
+    kind: Literal["chat", "embed", "transcribe"]
+    model: str
+    text: str = ""
     max_tokens: int = 8
+    audio_path: str | None = None
+    language: str | None = None
+    temperature: float | None = None
+    timeout_sec: float | None = None
+    json_mode: bool = False
 
 
 @dataclass(frozen=True)
 class ProviderResult:
     tokens_in: int | None = None
     tokens_out: int | None = None
+    text: str | None = None
+    segments: tuple[ProviderSegment, ...] = field(default_factory=tuple)
+    duration: float | None = None
 
 
 class UnsupportedOperation(Exception):
@@ -51,6 +74,14 @@ class ProviderFailure(Exception):
         self.outcome = outcome
         self.diagnostic = diagnostic
         super().__init__(diagnostic)
+
+
+class ProviderPayloadTooLarge(ProviderFailure):
+    """HTTP 413: the request body is over the provider's upload limit.
+
+    The credential is fine, so the vault must not cool it down or disable it;
+    the caller (the transcription worker) maps this to ``audio_chunk_too_large``.
+    """
 
 
 class ProviderClient(Protocol):
@@ -97,21 +128,40 @@ def _tokens(data: dict[str, Any]) -> tuple[int | None, int | None]:
     )
 
 
-async def _post_and_classify(
+def _message_text(data: dict[str, Any]) -> str | None:
+    choices = data.get("choices")
+    if not isinstance(choices, list) or not choices:
+        return None
+    first = choices[0]
+    if not isinstance(first, dict):
+        return None
+    message = first.get("message")
+    if not isinstance(message, dict):
+        return None
+    content = message.get("content")
+    return content if isinstance(content, str) else None
+
+
+async def _request_and_classify(
     *,
     url: str,
-    payload: dict[str, Any],
     headers: dict[str, str],
     api_key: str,
     transport: httpx.AsyncBaseTransport | None,
+    timeout: float | None = None,
+    json: dict[str, Any] | None = None,
+    data: dict[str, Any] | None = None,
+    files: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The one HTTP boundary: classify failures and redact diagnostics once."""
     async with httpx.AsyncClient(
         transport=transport or httpx.AsyncHTTPTransport(),
-        timeout=get_settings().LLM_HTTP_TIMEOUT_SEC,
+        timeout=timeout or get_settings().LLM_HTTP_TIMEOUT_SEC,
     ) as http:
         try:
-            response = await http.post(url, json=payload, headers=headers)
+            response = await http.post(
+                url, json=json, data=data, files=files, headers=headers
+            )
         except httpx.TimeoutException:
             raise ProviderFailure(
                 LlmCallOutcome.network_error, redact("Provider timed out.", api_key)
@@ -120,19 +170,47 @@ async def _post_and_classify(
             raise ProviderFailure(
                 LlmCallOutcome.network_error, redact(str(exc), api_key)
             ) from None
+    if response.status_code == 413:
+        raise ProviderPayloadTooLarge(
+            LlmCallOutcome.client_error,
+            redact(response.text or "Payload too large.", api_key),
+        )
     if response.status_code >= 400:
         raise ProviderFailure(
             _status_outcome(response.status_code), redact(response.text, api_key)
         )
     try:
-        data = response.json()
+        payload = response.json()
     except ValueError:
         return {}
-    return data if isinstance(data, dict) else {}
+    return payload if isinstance(payload, dict) else {}
+
+
+async def _post_and_classify(
+    *,
+    url: str,
+    payload: dict[str, Any],
+    headers: dict[str, str],
+    api_key: str,
+    transport: httpx.AsyncBaseTransport | None,
+    timeout: float | None = None,
+) -> dict[str, Any]:
+    return await _request_and_classify(
+        url=url,
+        json=payload,
+        headers=headers,
+        api_key=api_key,
+        transport=transport,
+        timeout=timeout,
+    )
 
 
 class OpenAiCompatibleClient:
-    """Groq and OpenRouter share the OpenAI chat-completions shape."""
+    """Groq and OpenRouter share the OpenAI chat-completions shape.
+
+    Only Groq also serves ``/audio/transcriptions``; the flag keeps an
+    unsupported operation a code error instead of a key failure.
+    """
 
     op_kind: Literal["chat", "embed"] = "chat"
 
@@ -142,27 +220,86 @@ class OpenAiCompatibleClient:
         base_url: str,
         name: str,
         transport: httpx.AsyncBaseTransport | None = None,
+        supports_transcribe: bool = False,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._name = name
         self._transport = transport
+        self._supports_transcribe = supports_transcribe
 
     async def call(self, op: ProviderOp, api_key: str) -> ProviderResult:
+        if op.kind == "transcribe":
+            return await self._transcribe(op, api_key)
         if op.kind != self.op_kind:
             raise UnsupportedOperation(f"{self._name} cannot handle {op.kind}.")
+        payload: dict[str, Any] = {
+            "model": op.model,
+            "messages": [{"role": "user", "content": op.text}],
+            "max_tokens": op.max_tokens,
+        }
+        if op.temperature is not None:
+            payload["temperature"] = op.temperature
+        if op.json_mode:
+            payload["response_format"] = {"type": "json_object"}
         data = await _post_and_classify(
             url=f"{self._base_url}/chat/completions",
-            payload={
-                "model": op.model,
-                "messages": [{"role": "user", "content": op.text}],
-                "max_tokens": op.max_tokens,
-            },
+            payload=payload,
             headers={"Authorization": f"Bearer {api_key}"},
             api_key=api_key,
             transport=self._transport,
+            timeout=op.timeout_sec,
         )
         tokens_in, tokens_out = _tokens(data)
-        return ProviderResult(tokens_in=tokens_in, tokens_out=tokens_out)
+        return ProviderResult(
+            tokens_in=tokens_in, tokens_out=tokens_out, text=_message_text(data)
+        )
+
+    async def _transcribe(self, op: ProviderOp, api_key: str) -> ProviderResult:
+        if not self._supports_transcribe:
+            raise UnsupportedOperation(f"{self._name} cannot handle transcribe.")
+        if not op.audio_path:
+            raise UnsupportedOperation("Transcription needs an audio file.")
+        path = Path(op.audio_path)
+        audio = await asyncio.to_thread(path.read_bytes)
+        fields: dict[str, Any] = {
+            "model": op.model,
+            "response_format": "verbose_json",
+        }
+        if op.language:
+            fields["language"] = op.language
+        if op.temperature is not None:
+            fields["temperature"] = str(op.temperature)
+        data = await _request_and_classify(
+            url=f"{self._base_url}/audio/transcriptions",
+            headers={"Authorization": f"Bearer {api_key}"},
+            api_key=api_key,
+            transport=self._transport,
+            timeout=op.timeout_sec,
+            data=fields,
+            files={"file": (path.name, audio, "audio/mpeg")},
+        )
+        raw_segments = data.get("segments")
+        segments: list[ProviderSegment] = []
+        if isinstance(raw_segments, list):
+            for item in raw_segments:
+                if not isinstance(item, dict):
+                    continue
+                start = item.get("start")
+                end = item.get("end")
+                text = item.get("text")
+                if not isinstance(start, (int, float)) or not isinstance(end, (int, float)):
+                    continue
+                if not isinstance(text, str):
+                    continue
+                segments.append(
+                    ProviderSegment(start=float(start), end=float(end), text=text.strip())
+                )
+        duration = data.get("duration")
+        return ProviderResult(
+            text=str(data.get("text") or ""),
+            segments=tuple(segments),
+            duration=float(duration) if isinstance(duration, (int, float)) else None,
+        )
 
 
 class GeminiClient:
@@ -183,6 +320,7 @@ class GeminiClient:
             headers={"x-goog-api-key": api_key},
             api_key=api_key,
             transport=self._transport,
+            timeout=op.timeout_sec,
         )
         # embedContent has no token usage in its response.
         return ProviderResult()
@@ -192,7 +330,9 @@ def build_provider_clients() -> dict[str, ProviderClient]:
     """Production registry; tests replace this dependency with fakes."""
     return {
         "groq": OpenAiCompatibleClient(
-            base_url="https://api.groq.com/openai/v1", name="Groq"
+            base_url="https://api.groq.com/openai/v1",
+            name="Groq",
+            supports_transcribe=True,
         ),
         "openrouter": OpenAiCompatibleClient(
             base_url="https://openrouter.ai/api/v1", name="OpenRouter"

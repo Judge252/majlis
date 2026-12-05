@@ -204,7 +204,6 @@ function LessonCreateForm() {
   const [lessonDate, setLessonDate] = useState('')
   const [pagesFrom, setPagesFrom] = useState('')
   const [pagesTo, setPagesTo] = useState('')
-  const [voice, setVoice] = useState('')
   const [book, setBook] = useState('')
   const selected = courses.data?.find((c) => c.id === courseId)
   // Ticket 16: pages range exists only for book-based courses.
@@ -226,14 +225,12 @@ function LessonCreateForm() {
             lesson_date: lessonDate || undefined,
             pages_from: hasBook && pagesFrom ? Number(pagesFrom) : undefined,
             pages_to: hasBook && pagesTo ? Number(pagesTo) : undefined,
-            transcript_voice: voice || undefined,
             transcript_book: book || undefined,
             media_type: 'audio',
           })
-          toast('أُنشئ الدرس — ارفع صوته من إدارة الدروس')
+          toast('أُنشئ الدرس — ارفع صوته من إدارة الدروس وسيُفرّغ تلقائيًا')
           setTitle('')
           setDescription('')
-          setVoice('')
           setBook('')
         } catch (ex) {
           toast(ex instanceof ApiError ? localizeDetail(ex.detail) : 'تعذّر الإنشاء')
@@ -277,10 +274,6 @@ function LessonCreateForm() {
           </>
         )}
       </div>
-      <label>
-        <span className="mb-1 block text-sm">نص ما قيل (لصق)</span>
-        <textarea value={voice} onChange={(e) => setVoice(e.target.value)} rows={3} className={fieldCls} style={fieldStyle} />
-      </label>
       <label>
         <span className="mb-1 block text-sm">نص صفحات الكتاب (لصق)</span>
         <textarea value={book} onChange={(e) => setBook(e.target.value)} rows={3} className={fieldCls} style={fieldStyle} />

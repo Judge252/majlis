@@ -603,6 +603,52 @@
       "id": "llm_provider_unsupported",
       "detail": "Provider is not supported.",
       "ar": "مزوّد الخدمة غير مدعوم"
+    },
+    {
+      "id": "llm_call_failed",
+      "detail": "The AI provider call failed.",
+      "ar": "تعذّر إكمال طلب مزوّد الذكاء الاصطناعي — أعد المحاولة"
+    },
+    {
+      "id": "transcription_already_running",
+      "detail": "Transcription is already running.",
+      "ar": "التفريغ قيد التشغيل بالفعل — انتظر انتهاءه"
+    },
+    {
+      "id": "transcription_already_complete",
+      "detail": "Transcription is already complete.",
+      "ar": "التفريغ مكتمل بالفعل — عدّله من محرّر النصوص"
+    },
+    {
+      "id": "transcription_no_audio",
+      "detail": "Lesson has no audio to transcribe.",
+      "ar": "لا يوجد تسجيل صوتي لهذا الدرس بعد — ارفع التسجيل أولًا"
+    },
+    {
+      "id": "captions_not_ready",
+      "detail": "Captions are not ready to edit.",
+      "ar": "لا يمكن تعديل التفريغ قبل اكتماله"
+    },
+    {
+      "id": "caption_text_blank",
+      "detail": "Caption text must not be blank.",
+      "ar": "لا يمكن أن يكون نص المقطع فارغًا"
+    },
+    {
+      "id": "caption_time_invalid",
+      "detail": "Caption start must be before end.",
+      "ar": "بداية المقطع يجب أن تسبق نهايته"
+    },
+    {
+      "id": "caption_overlap",
+      "detail": "Caption segments must be ordered and must not overlap.",
+      "ar": "مقاطع التفريغ يجب أن تكون مرتبة وغير متداخلة"
     }
-  ]
+  ],
+  "transcription_errors": {
+    "$comment": "Arabic for models.lesson.TranscriptionErrorCode; the contract test keeps this complete.",
+    "transcription_failed": "تعذّر تفريغ التسجيل — أعد المحاولة",
+    "transcription_quota_exceeded": "حصة التفريغ اليومية مستنفدة — أعد المحاولة غدًا أو أضف مفتاحًا",
+    "audio_chunk_too_large": "التسجيل أطول من الحد المسموح للمزوّد — قسّمه أو ارفع مقطعًا أقصر"
+  }
 }

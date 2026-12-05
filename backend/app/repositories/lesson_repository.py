@@ -15,6 +15,24 @@ class LessonRepository:
         result = await db.execute(select(Lesson).where(Lesson.id == lid))
         return result.scalars().first()
 
+    async def get_by_id_for_update(
+        self, db: AsyncSession, lesson_id: str
+    ) -> Lesson | None:
+        """Load one lesson holding its row lock until commit/rollback.
+
+        Used by confirm/retry so two concurrent requests for the same lesson
+        serialize: the second re-reads the row after the first commits and
+        sees the job it already started, instead of enqueueing a duplicate.
+        """
+        try:
+            lid = uuid.UUID(str(lesson_id))
+        except ValueError:
+            return None
+        result = await db.execute(
+            select(Lesson).where(Lesson.id == lid).with_for_update()
+        )
+        return result.scalars().first()
+
     async def list_for_course(self, db: AsyncSession, course_id: uuid.UUID) -> list[Lesson]:
         result = await db.execute(
             select(Lesson).where(Lesson.course_id == course_id).order_by(Lesson.created_at.asc())

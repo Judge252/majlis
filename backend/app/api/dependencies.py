@@ -5,10 +5,14 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.captions_cache import CaptionsCache, RedisCaptionsCache
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.llm.providers import ProviderClient
+from app.core.rate_limit import allow as rate_limit_allow
 from app.core.security import decode_token
 from app.core.storage_client import Aioboto3StorageClient, StorageClient, build_s3_client_kwargs
+from app.core.transcription_queue import CeleryTranscriptionQueue, TranscriptionQueue
 from app.models.user import Role, User
 from app.repositories.user_repository import user_repository
 
@@ -94,3 +98,45 @@ async def get_llm_provider_clients() -> dict[str, ProviderClient]:
 
 
 LlmClientsDep = Annotated[dict[str, ProviderClient], Depends(get_llm_provider_clients)]
+
+
+def get_transcription_queue() -> TranscriptionQueue:
+    """Queue seam; tests override with a recording fake (no Redis/Celery)."""
+    return CeleryTranscriptionQueue()
+
+
+TranscriptionQueueDep = Annotated[TranscriptionQueue, Depends(get_transcription_queue)]
+
+
+def get_captions_cache() -> CaptionsCache:
+    """Caption cache seam; tests override with an in-memory fake."""
+    return RedisCaptionsCache()
+
+
+CaptionsCacheDep = Annotated[CaptionsCache, Depends(get_captions_cache)]
+
+
+async def _enforce_upload_bucket(bucket: str, user: User) -> None:
+    limit = get_settings().RATE_LIMIT_UPLOAD_PER_MIN
+    if not await rate_limit_allow(f"rl:lesson-{bucket}:{user.id}", limit):
+        # Same detail as the middleware limiter, so the Arabic catalog entry
+        # for rate limiting covers both surfaces.
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many requests. Try again in a minute.",
+        )
+
+
+async def enforce_upload_url_rate_limit(user: CurrentUserDep) -> None:
+    """Per-user bucket for issuing presigned upload URLs (5/min default)."""
+    await _enforce_upload_bucket("upload-url", user)
+
+
+async def enforce_confirm_rate_limit(user: CurrentUserDep) -> None:
+    """Per-user bucket shared by confirm and transcription retry: both
+    enqueue billable provider work, so retry spam is capped by it too."""
+    await _enforce_upload_bucket("confirm", user)
+
+
+UploadUrlRateLimitDep = Annotated[None, Depends(enforce_upload_url_rate_limit)]
+ConfirmRateLimitDep = Annotated[None, Depends(enforce_confirm_rate_limit)]

@@ -11,6 +11,11 @@ ENV PYTHONUNBUFFERED=1 \
     PATH="/code/.venv/bin:$PATH"
 
 WORKDIR /code
+# Ticket 02: the transcription worker normalizes and splits audio with ffmpeg.
+# Installed in the shared image so web and worker stay byte-identical.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
 COPY pyproject.toml uv.lock ./
 RUN uv sync --no-dev --locked
 

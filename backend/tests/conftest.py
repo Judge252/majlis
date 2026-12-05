@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.core.database import Base, get_db
 from app.core.rate_limit import reset_memory_limits
 from app.main import create_app
-from tests.fakes import FakeStorage
+from tests.fakes import FakeCaptionsCache, FakeStorage, FakeTranscriptionQueue
 
 # Standing decision: tests run against Postgres (same version as prod),
 # never SQLite — SQLite hides ENUM/Uuid/TZ/JSONB-class bugs.
@@ -80,6 +80,24 @@ async def client(monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[AsyncClient]
     app.router.lifespan_context = noop_lifespan
     app.dependency_overrides[get_db] = override_get_db
 
+    # Ticket 02 seams: the API must never publish to a real broker or touch
+    # real Redis in tests. Both fakes are inert and inspectable per test.
+    from app.api import dependencies as deps
+
+    queue = FakeTranscriptionQueue()
+    captions_cache = FakeCaptionsCache()
+
+    def override_queue() -> FakeTranscriptionQueue:
+        return queue
+
+    def override_captions_cache() -> FakeCaptionsCache:
+        return captions_cache
+
+    app.dependency_overrides[deps.get_transcription_queue] = override_queue
+    app.dependency_overrides[deps.get_captions_cache] = override_captions_cache
+    app.state.test_queue = queue  # type: ignore[attr-defined]
+    app.state.test_captions_cache = captions_cache  # type: ignore[attr-defined]
+
     # Fake SMTP at seam boundary: capture instead of network.
     import app.core.mail as mail_module
     import app.services.auth_service as auth_service
@@ -100,6 +118,18 @@ async def client(monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[AsyncClient]
         yield ac
     await flush_rate_limits()
     await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def fake_queue(client) -> FakeTranscriptionQueue:
+    """The recording queue installed for every test by the client fixture."""
+    return client._transport.app.state.test_queue  # type: ignore[union-attr]
+
+
+@pytest_asyncio.fixture
+async def fake_captions_cache(client) -> FakeCaptionsCache:
+    """The in-memory caption cache installed for every test."""
+    return client._transport.app.state.test_captions_cache  # type: ignore[union-attr]
 
 
 @pytest_asyncio.fixture

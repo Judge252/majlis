@@ -325,3 +325,48 @@ describe('AudioPlayer cassette (ticket 17)', () => {
     expect(localStorage.getItem(positionKey('L1'))).toBe('30')
   })
 })
+
+const VTT =
+  'WEBVTT\n\n00:00:00.000 --> 00:00:01.500\nأول\n\n00:00:02.000 --> 00:00:03.500\nثاني\n'
+
+describe('AudioPlayer captions (ticket 02)', () => {
+  it('renders an RTL cue overlay from VTT and follows time, seek, pause and resume', async () => {
+    mockMedia()
+    setStoredPosition(null)
+    const ui = render(<AudioPlayer lessonId="L1" fetchUrl={async () => 'https://example.com/a.mp3'} vtt={VTT} />)
+    await waitFor(() => expect(ui.container.querySelector('audio')).not.toBeNull())
+    const audio = ui.container.querySelector('audio')!
+    Object.defineProperty(audio, 'duration', { value: 10, configurable: true })
+    fireEvent.loadedMetadata(audio)
+
+    const overlay = screen.getByTestId('caption-cue')
+    expect(overlay).toHaveAttribute('dir', 'rtl')
+    expect(overlay).toHaveAttribute('aria-live', 'polite')
+    expect(overlay).toHaveTextContent('أول')
+
+    setCurrentTime(audio, 1.7)
+    fireEvent.timeUpdate(audio)
+    expect(overlay.textContent).toBe('')
+
+    setCurrentTime(audio, 2.5)
+    fireEvent.seeked(audio)
+    expect(overlay).toHaveTextContent('ثاني')
+
+    fireEvent.pause(audio)
+    expect(overlay).toHaveTextContent('ثاني')
+
+    setCurrentTime(audio, 0.5)
+    fireEvent.play(audio)
+    expect(overlay).toHaveTextContent('أول')
+
+    setCurrentTime(audio, 4)
+    fireEvent.timeUpdate(audio)
+    expect(overlay.textContent).toBe('')
+  })
+
+  it('does not render an overlay when the VTT has no cues', async () => {
+    mockMedia()
+    render(<AudioPlayer lessonId="L1" fetchUrl={async () => 'https://example.com/a.mp3'} vtt="WEBVTT\n" />)
+    expect(screen.queryByTestId('caption-cue')).toBeNull()
+  })
+})

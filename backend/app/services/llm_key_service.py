@@ -14,7 +14,7 @@ are logged too, so "why was this key not tried?" is answerable from the log.
 
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
@@ -32,6 +32,7 @@ from app.core.llm.providers import (
     ProviderClient,
     ProviderFailure,
     ProviderOp,
+    ProviderPayloadTooLarge,
     ProviderResult,
     UnsupportedOperation,
 )
@@ -71,6 +72,31 @@ class LlmConfigError(LlmKeyError):
 
 class LlmUnavailable(LlmKeyError):
     """No usable key: exhausted quota, cooldown, disabled, or all failed."""
+
+
+class LlmCallFailed(LlmKeyError):
+    """At least one key was attempted, and every attempt failed.
+
+    Distinct from :class:`LlmUnavailable` (nothing was attempted) because the
+    worker reports the two as different user-facing failure codes.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        call_id: str,
+        outcome: LlmCallOutcome,
+        diagnostic: str | None,
+        steps: list[ProbeStep],
+        latency_ms: int | None,
+    ) -> None:
+        self.call_id = call_id
+        self.outcome = outcome
+        self.diagnostic = diagnostic
+        self.steps = steps
+        self.latency_ms = latency_ms
+        super().__init__(message)
 
 
 def _config_error(exc: LlmCryptoError) -> LlmConfigError:
@@ -203,6 +229,7 @@ def _record(
     call_id: uuid.UUID,
     key: LlmApiKey,
     provider: LlmProvider,
+    model: str,
     purpose: LlmPurpose,
     outcome: LlmCallOutcome,
     tokens_in: int | None = None,
@@ -216,7 +243,9 @@ def _record(
             call_id=call_id,
             key_id=key.id,
             provider=provider,
-            model=key.model,
+            # The model actually called, which can differ from the key's
+            # default when the caller picks a model per operation.
+            model=model,
             purpose=purpose,
             outcome=outcome,
             tokens_in=tokens_in,
@@ -227,17 +256,30 @@ def _record(
     )
 
 
-async def probe(
+@dataclass(frozen=True)
+class VaultCall:
+    """A successful call through the vault, with the key that served it."""
+
+    call_id: str
+    key: LlmApiKey
+    model: str
+    result: ProviderResult
+    steps: list[ProbeStep] = field(default_factory=list)
+
+
+async def call_with_key(
     db: AsyncSession,
     provider: LlmProvider,
     clients: Mapping[str, ProviderClient],
     *,
-    purpose: LlmPurpose = LlmPurpose.test,
-) -> ProbeResult:
-    """Make one real call through the same selection path future callers use.
+    purpose: LlmPurpose,
+    build_op: Callable[[LlmApiKey], ProviderOp],
+) -> VaultCall:
+    """Call a provider through the vault, rotating keys on classified failures.
 
-    Owns its transaction: a worker will call this without a request-scoped
-    session, and usage rows must survive a failed call.
+    Owns its transaction: quota is reserved and committed *before* the network
+    call so concurrent callers cannot overshoot, and usage rows survive a
+    failed call even when the caller is a worker with no request scope.
     """
     client = clients.get(provider.value)
     if client is None:
@@ -256,6 +298,7 @@ async def probe(
                 call_id=call_id,
                 key=key,
                 provider=provider,
+                model=key.model,
                 purpose=purpose,
                 outcome=LlmCallOutcome.skipped_cooldown,
             )
@@ -269,27 +312,40 @@ async def probe(
                 call_id=call_id,
                 key=key,
                 provider=provider,
+                model=key.model,
                 purpose=purpose,
                 outcome=LlmCallOutcome.skipped_quota,
             )
             steps.append(ProbeStep(str(key.id), key.key_hint, LlmCallOutcome.skipped_quota))
             continue
 
-        # Every attempt gets its own timestamp: several failures in one probe
+        op = build_op(key)
+        if not await llm_key_repository.reserve_quota(db, key):
+            # Another caller took the last slot between our read and this
+            # write; this is a quota skip, not a provider attempt.
+            _record(
+                db,
+                call_id=call_id,
+                key=key,
+                provider=provider,
+                model=op.model,
+                purpose=purpose,
+                outcome=LlmCallOutcome.skipped_quota,
+            )
+            steps.append(ProbeStep(str(key.id), key.key_hint, LlmCallOutcome.skipped_quota))
+            continue
+        # Make the reservation durable before the provider call. The call can
+        # take minutes (Whisper); holding the row lock that long would stall
+        # every other caller of the same key.
+        await db.commit()
+
+        # Every attempt gets its own timestamp: several failures in one call
         # must still be ordered by least-recently-used on the next call.
         attempted_at = datetime.now(UTC)
         started = time.perf_counter()
         try:
             secret = decrypt_key(key.encrypted_key)
-            tokens: ProviderResult = await client.call(
-                ProviderOp(
-                    kind=client.op_kind,
-                    model=key.model,
-                    text=_PROBE_TEXT,
-                    max_tokens=settings.LLM_PROBE_MAX_TOKENS,
-                ),
-                secret,
-            )
+            result: ProviderResult = await client.call(op, secret)
         except LlmCryptoError as exc:
             raise _config_error(exc) from None
         except UnsupportedOperation:
@@ -301,19 +357,26 @@ async def probe(
                 call_id=call_id,
                 key=key,
                 provider=provider,
+                model=op.model,
                 purpose=purpose,
                 outcome=exc.outcome,
                 latency_ms=latency,
                 error=exc.diagnostic,
             )
             key.last_used_at = attempted_at
-            if exc.outcome == LlmCallOutcome.client_error:
+            if isinstance(exc, ProviderPayloadTooLarge):
+                # The credential is fine; the file is not. Never quarantine.
+                key.cooldown_until = None
+            elif exc.outcome == LlmCallOutcome.client_error:
                 # A rejected credential or model will not heal by waiting.
                 key.is_active = False
                 key.cooldown_until = None
             else:
                 key.cooldown_until = attempted_at + cooldown
-            steps.append(ProbeStep(str(key.id), key.key_hint, exc.outcome, latency, exc.diagnostic))
+            steps.append(
+                ProbeStep(str(key.id), key.key_hint, exc.outcome, latency, exc.diagnostic)
+            )
+            await db.commit()
             continue
 
         latency = int((time.perf_counter() - started) * 1000)
@@ -322,41 +385,82 @@ async def probe(
             call_id=call_id,
             key=key,
             provider=provider,
+            model=op.model,
             purpose=purpose,
             outcome=LlmCallOutcome.success,
-            tokens_in=tokens.tokens_in,
-            tokens_out=tokens.tokens_out,
+            tokens_in=result.tokens_in,
+            tokens_out=result.tokens_out,
             latency_ms=latency,
         )
         key.last_used_at = attempted_at
         steps.append(ProbeStep(str(key.id), key.key_hint, LlmCallOutcome.success, latency))
         await db.commit()
-        return ProbeResult(
-            ok=True,
-            call_id=str(call_id),
-            provider=provider,
-            steps=steps,
-            key_hint=key.key_hint,
-            model=key.model,
-            outcome=LlmCallOutcome.success,
-            latency_ms=latency,
-            tokens_in=tokens.tokens_in,
-            tokens_out=tokens.tokens_out,
+        return VaultCall(
+            call_id=str(call_id), key=key, model=op.model, result=result, steps=steps
         )
 
     await db.commit()
     attempted = [step for step in steps if not _is_skip(step.outcome)]
     if attempted:
-        # A provider was reached and failed: give the admin the classified
-        # outcome instead of pretending the vault was empty.
         last = attempted[-1]
-        return ProbeResult(
-            ok=False,
+        raise LlmCallFailed(
+            "The AI provider call failed.",
             call_id=str(call_id),
-            provider=provider,
-            steps=steps,
             outcome=last.outcome,
+            diagnostic=next((step.error for step in attempted if step.error), None),
+            steps=steps,
             latency_ms=last.latency_ms,
-            error=next((step.error for step in attempted if step.error), None),
         )
     raise LlmUnavailable("All AI provider keys are exhausted or disabled.")
+
+
+async def probe(
+    db: AsyncSession,
+    provider: LlmProvider,
+    clients: Mapping[str, ProviderClient],
+    *,
+    purpose: LlmPurpose = LlmPurpose.test,
+) -> ProbeResult:
+    """Make one real call through the same selection path future callers use."""
+    client = clients.get(provider.value)
+    if client is None:
+        raise LlmConfigError("Provider is not supported.")
+    settings = get_settings()
+    try:
+        call = await call_with_key(
+            db,
+            provider,
+            clients,
+            purpose=purpose,
+            build_op=lambda key: ProviderOp(
+                kind=client.op_kind,
+                model=key.model,
+                text=_PROBE_TEXT,
+                max_tokens=settings.LLM_PROBE_MAX_TOKENS,
+            ),
+        )
+    except LlmCallFailed as exc:
+        # A provider was reached and failed: give the admin the classified
+        # outcome instead of pretending the vault was empty.
+        return ProbeResult(
+            ok=False,
+            call_id=exc.call_id,
+            provider=provider,
+            steps=exc.steps,
+            outcome=exc.outcome,
+            latency_ms=exc.latency_ms,
+            error=exc.diagnostic,
+        )
+    last = call.steps[-1]
+    return ProbeResult(
+        ok=True,
+        call_id=call.call_id,
+        provider=provider,
+        steps=call.steps,
+        key_hint=call.key.key_hint,
+        model=call.model,
+        outcome=LlmCallOutcome.success,
+        latency_ms=last.latency_ms,
+        tokens_in=call.result.tokens_in,
+        tokens_out=call.result.tokens_out,
+    )

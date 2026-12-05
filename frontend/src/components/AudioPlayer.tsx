@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'motion/react'
+import { cueAt, parseVtt, type Cue } from '../features/media/captions'
 import { str } from '../i18n'
 import {
   PLAYBACK_RATES,
@@ -26,10 +27,14 @@ export function AudioPlayer({
   lessonId,
   fetchUrl,
   onError,
+  vtt,
 }: {
   lessonId: string
   fetchUrl: () => Promise<string>
   onError?: (msg: string) => void
+  // Authenticated WebVTT fetched by the page (api.getText). Native <track>
+  // cannot send the Bearer token, so cues are parsed and synced here.
+  vtt?: string | null
 }) {
   const audioRef = useRef<HTMLAudioElement | null>(null)
   // True once metadata has loaded. Guards the unmount/pagehide persist so a
@@ -58,6 +63,18 @@ export function AudioPlayer({
     }
   })
   const [muted, setMuted] = useState(false)
+
+  // Caption overlay state: recomputed on timeupdate AND on seek/pause/resume,
+  // so a jump never leaves a stale cue on screen.
+  const cues = useMemo(() => parseVtt(vtt ?? ''), [vtt])
+  const [cue, setCue] = useState<Cue | null>(null)
+  const syncCue = useCallback(
+    (time: number) => setCue(cueAt(cues, time)),
+    [cues],
+  )
+  useEffect(() => {
+    syncCue(audioRef.current?.currentTime ?? progress)
+  }, [cues, syncCue, progress])
 
   useEffect(() => {
     const el = audioRef.current
@@ -323,21 +340,40 @@ export function AudioPlayer({
           />
         </span>
       </div>
+      {cues.length > 0 && (
+        <div
+          className="caption-overlay mt-3 flex min-h-12 items-center justify-center rounded-xl border p-2 text-center text-sm leading-relaxed"
+          style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
+          dir="rtl"
+          role="status"
+          aria-live="polite"
+          aria-label={str.captionsLabel}
+          data-testid="caption-cue"
+        >
+          {cue?.text ?? ''}
+        </div>
+      )}
       {src && (
           <audio
             ref={audioRef}
             src={src}
             preload="metadata"
-            onPlay={() => setPlaying(true)}
+            onPlay={(e) => {
+              setPlaying(true)
+              syncCue(e.currentTarget.currentTime)
+            }}
             onPause={(e) => {
               setPlaying(false)
+              syncCue(e.currentTarget.currentTime)
               persist(e.currentTarget.currentTime)
             }}
             onTimeUpdate={(e) => {
               const t = e.currentTarget.currentTime
               setProgress(t)
+              syncCue(t)
               persist(t)
             }}
+            onSeeked={(e) => syncCue(e.currentTarget.currentTime)}
             onLoadedMetadata={(e) => {
               const el = e.currentTarget
               const dur = el.duration
@@ -347,6 +383,7 @@ export function AudioPlayer({
               el.currentTime = restored
               positionRef.current = restored
               setProgress(restored)
+              syncCue(restored)
             }}
           onError={() => setFailed(true)}
         />

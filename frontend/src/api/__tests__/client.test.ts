@@ -109,6 +109,30 @@ describe('api client transport', () => {
     }
   })
 
+  it('getText fetches authenticated WebVTT and refreshes on 401', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith('/auth/refresh')) {
+        return jsonResponse({ access_token: 'A2', refresh_token: 'R2', token_type: 'bearer' })
+      }
+      const auth = (init?.headers as Record<string, string> | undefined)?.['Authorization']
+      if (auth === 'Bearer A1') return jsonResponse({ detail: 'Not authenticated' }, 401)
+      return new Response('WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nأول\n', { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const client = createClient({ baseUrl: 'http://api.test/api/v1', onToast: () => {} })
+    localStorage.setItem('mj_access', 'A1')
+    localStorage.setItem('mj_refresh', 'R1')
+    const vtt = await client.getText('/lessons/l1/captions.vtt')
+    expect(vtt).toContain('WEBVTT')
+    expect(vtt).toContain('أول')
+    expect(localStorage.getItem('mj_access')).toBe('A2')
+    // The retried call is the one that carries the rotated token.
+    const captionsCall = fetchMock.mock.calls.filter(([u]) => String(u).includes('/captions.vtt')).at(-1)
+    expect(captionsCall).toBeDefined()
+    const init = captionsCall?.[1] as RequestInit
+    expect((init.headers as Record<string, string>)['Authorization']).toBe('Bearer A2')
+  })
+
   it('downloadCsv fetches blob with auth header', async () => {
     const fetchMock = vi.fn(
       async () =>

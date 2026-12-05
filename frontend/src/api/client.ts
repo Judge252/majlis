@@ -108,7 +108,14 @@ export function createClient(opts: ClientOpts) {
     }
   }
 
-  async function request<T>(path: string, init: RequestInit = {}, retried = false): Promise<T> {
+  // The one authenticated fetch: Bearer header, one silent refresh on 401, the
+  // 429 toast, and ApiError on any other failure. JSON, text (WebVTT) and CSV
+  // all go through here so the transport rules can never drift apart.
+  async function authenticatedFetch(
+    path: string,
+    init: RequestInit = {},
+    retried = false,
+  ): Promise<Response> {
     const headers: Record<string, string> = {
       ...(init.headers as Record<string, string> | undefined),
     }
@@ -120,40 +127,44 @@ export function createClient(opts: ClientOpts) {
     const res = await fetch(`${base}${path}`, { ...init, headers })
 
     if (res.status === 401 && !retried && !path.endsWith('/auth/refresh')) {
-      const ok = await refreshTokens()
-      if (ok) return request<T>(path, init, true)
+      if (await refreshTokens()) return authenticatedFetch(path, init, true)
       throw new ApiError(401, await parseDetail(res))
     }
     if (res.status === 429) {
       opts.onToast(rateLimitedMessage)
       throw new ApiError(429, await parseDetail(res))
     }
-    if (!res.ok) {
-      throw new ApiError(res.status, await parseDetail(res))
-    }
+    if (!res.ok) throw new ApiError(res.status, await parseDetail(res))
+    return res
+  }
+
+  async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const res = await authenticatedFetch(path, init)
     if (res.status === 204) return undefined as T
     const text = await res.text()
     if (!text) return undefined as T
     return JSON.parse(text) as T
   }
 
-    async function downloadCsvInner(path: string): Promise<Blob> {
-      const headers: Record<string, string> = {}
-      const access = getAccessToken()
-      if (access) headers['Authorization'] = `Bearer ${access}`
-      const res = await fetch(`${base}${path}`, { method: 'GET', headers })
-      if (res.status === 401) {
-        const ok = await refreshTokens()
-        if (ok) return downloadCsvInner(path)
-        throw new ApiError(401, await parseDetail(res))
-      }
-      if (!res.ok) throw new ApiError(res.status, await parseDetail(res))
-      return await res.blob()
-    }
+  async function downloadCsvInner(path: string): Promise<Blob> {
+    const res = await authenticatedFetch(path, { method: 'GET' })
+    return res.blob()
+  }
+
+  // Authenticated text fetch (WebVTT captions). A plain <track src> cannot
+  // send the Bearer header, so the player receives VTT through the same
+  // refresh/429/toast path as JSON instead of an unauthenticated URL.
+  async function fetchTextInner(path: string): Promise<string> {
+    const res = await authenticatedFetch(path, { method: 'GET' })
+    return res.text()
+  }
 
   return {
     get<T>(path: string): Promise<T> {
       return request<T>(path, { method: 'GET' })
+    },
+    getText(path: string): Promise<string> {
+      return fetchTextInner(path)
     },
     post<T>(path: string, body?: JsonBody): Promise<T> {
       return request<T>(path, {

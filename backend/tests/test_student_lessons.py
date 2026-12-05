@@ -8,7 +8,7 @@ Contract:
   (playback via /play, files via attachment /file).
 """
 
-from tests.helpers import create_user_in_db, login
+from tests.helpers import create_user_in_db, login, set_lesson_transcript_in_db
 
 
 async def _tokens(client, email, password):
@@ -32,10 +32,11 @@ async def test_lesson_list_is_summary_without_transcripts(client):
     course = await _course(client, t["access_token"])
     created = await client.post(
         f"/api/v1/courses/{course['id']}/lessons",
-        json={"title": "L", "transcript_voice": "v", "transcript_book": "b"},
+        json={"title": "L", "transcript_book": "b"},
         headers=th,
     )
     assert created.status_code == 201, created.text
+    await set_lesson_transcript_in_db(created.json()["id"], voice="v", book="b")
 
     lst = await client.get(f"/api/v1/courses/{course['id']}/lessons", headers=th)
     assert lst.status_code == 200, lst.text
@@ -45,6 +46,7 @@ async def test_lesson_list_is_summary_without_transcripts(client):
     assert "audio_key" not in row
     assert row["attachment_count"] == 0
     assert row["status"] == "pending"
+    assert row["transcription_status"] == "pending"
 
 
 async def test_lesson_detail_student_audio_only(client):
@@ -59,10 +61,11 @@ async def test_lesson_detail_student_audio_only(client):
     course = await _course(client, t["access_token"])
     created = await client.post(
         f"/api/v1/courses/{course['id']}/lessons",
-        json={"title": "L", "transcript_voice": "secret-v", "transcript_book": "secret-b"},
+        json={"title": "L", "transcript_book": "secret-b"},
         headers=th,
     )
     lid = created.json()["id"]
+    await set_lesson_transcript_in_db(lid, voice="secret-v", book="secret-b")
 
     # Writer sees full.
     full = await client.get(f"/api/v1/lessons/{lid}", headers=th)
@@ -87,7 +90,9 @@ async def test_lesson_detail_student_audio_only(client):
     assert one.status_code == 200, one.text
     body = one.json()
     assert body["transcript_voice"] == ""
+    assert body["transcript_raw"] == ""
     assert body["transcript_book"] == ""
+    assert body["transcription_error"] is None
     assert body["audio_key"] is None
     assert body["can_manage"] is False
     assert body["title"] == "L"

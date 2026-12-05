@@ -439,9 +439,39 @@ def _literal_message(values: list[str]) -> str:
     return f"Input should be {', '.join(quoted[:-1])} or {quoted[-1]}"
 
 
+def collect_transcription_error_codes() -> set[str]:
+    """The stored ``TranscriptionErrorCode`` values the UI renders.
+
+    These are machine codes on the lesson payload, not HTTP details, so they
+    live in their own catalog section; the same rule applies — a new code with
+    no Arabic is a bug the user sees as a blank failure reason.
+    """
+    tree = ast.parse((APP_ROOT / "models" / "lesson.py").read_text())
+    codes: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ClassDef) or node.name != "TranscriptionErrorCode":
+            continue
+        for item in node.body:
+            if (
+                isinstance(item, ast.Assign)
+                and len(item.targets) == 1
+                and isinstance(item.targets[0], ast.Name)
+                and isinstance(item.value, ast.Constant)
+                and isinstance(item.value.value, str)
+            ):
+                codes.add(item.value.value)
+    return codes
+
+
 def load_catalog() -> list[dict]:
     catalog = json.loads(CATALOG_PATH.read_text())
     return catalog["entries"]
+
+
+def load_transcription_error_messages() -> dict[str, str]:
+    catalog = json.loads(CATALOG_PATH.read_text())
+    section = catalog.get("transcription_errors", {})
+    return {key: value for key, value in section.items() if not key.startswith("$")}
 
 
 def _entry_matches(entry: dict, detail: str) -> bool:
@@ -487,6 +517,26 @@ def test_every_service_raised_detail_has_a_message() -> None:
         "these backend details have no Arabic message in "
         f"{CATALOG_PATH.relative_to(REPO_ROOT)}:\n  " + "\n  ".join(uncovered)
     )
+
+
+def test_every_transcription_error_code_has_a_message() -> None:
+    messages = load_transcription_error_messages()
+    codes = collect_transcription_error_codes()
+    assert codes, "TranscriptionErrorCode values could not be read from the model"
+    uncovered = sorted(code for code in codes if not messages.get(code, "").strip())
+    assert not uncovered, (
+        "these transcription error codes have no Arabic message in "
+        f"{CATALOG_PATH.relative_to(REPO_ROOT)} (transcription_errors):\n  "
+        + "\n  ".join(uncovered)
+    )
+    assert not set(messages) - codes, (
+        "the transcription_errors section has dead entries: "
+        f"{sorted(set(messages) - codes)}"
+    )
+    for code, arabic in messages.items():
+        assert re.search(r"[؀-ۿ]", arabic), (
+            f"transcription error {code} is not Arabic: {arabic!r}"
+        )
 
 
 def test_every_validation_message_has_a_message() -> None:

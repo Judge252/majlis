@@ -4,7 +4,8 @@ Contract under test:
 - Writes: admin (any course) or owner-teacher of the parent course only.
 - Reads: any authenticated user (permissive until ticket 04).
 - pages_from <= pages_to validated; media_type V1 audio-only.
-- transcript_voice/book TEXT round-trip; status defaults pending (client cannot escalate).
+- transcript_book TEXT round-trips; transcript_voice is server-owned (ticket 02);
+  status defaults pending (client cannot escalate).
 """
 
 from tests.helpers import create_user_in_db, login
@@ -35,7 +36,6 @@ async def test_owner_teacher_and_admin_can_create_lesson(client):
         "title": "Lesson 1",
         "pages_from": 1,
         "pages_to": 10,
-        "transcript_voice": "قال الشيخ ...",
         "transcript_book": "نص الكتاب ...",
     }
     r = await client.post(
@@ -45,9 +45,11 @@ async def test_owner_teacher_and_admin_can_create_lesson(client):
     )
     assert r.status_code == 201, r.text
     body = r.json()
-    assert body["transcript_voice"] == "قال الشيخ ..."
+    assert body["transcript_voice"] == ""
+    assert body["transcript_book"] == "نص الكتاب ..."
     assert body["status"] == "pending"
     assert body["media_type"] == "audio"
+    assert body["transcription_status"] == "pending"
 
     r2 = await client.post(
         f"/api/v1/courses/{course['id']}/lessons",
@@ -111,7 +113,7 @@ async def test_media_type_audio_only(client):
     assert r.status_code in (400, 422), r.text
 
 
-async def test_transcript_edit_round_trip_and_status_locked(client):
+async def test_transcript_book_round_trip_and_status_locked(client):
     from app.models.user import Role
 
     await create_user_in_db("le@x.com", "password123", role=Role.teacher)
@@ -130,7 +132,9 @@ async def test_transcript_edit_round_trip_and_status_locked(client):
         headers=h,
     )
     assert upd.status_code == 200, upd.text
-    assert upd.json()["transcript_voice"] == "v2"
+    # ticket 02: the voice transcript is produced by the worker, never typed
+    # in by a client; a sent value is ignored, not stored.
+    assert upd.json()["transcript_voice"] == ""
     assert upd.json()["transcript_book"] == "b2"
     # Client escalation ignored: storage ticket owns processing -> ready.
     assert upd.json()["status"] == "pending"

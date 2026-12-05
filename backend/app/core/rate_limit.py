@@ -2,7 +2,11 @@
 
 Limited: ticket-01 public endpoints (signup, login/token, password-reset)
 plus ticket-02 invite create/accept. Verify/refresh/me are cheap
-authenticated-or-token reads and are deliberately NOT limited.
+authenticated-or-token reads and are deliberately NOT limited. The lesson
+audio upload endpoints (upload-url/confirm/retry) are limited per
+authenticated *user* by a dependency instead (app/api/dependencies.py):
+their paths are parameterized, and an IP bucket would punish every user
+behind one NAT/proxy for one teacher's burst.
 Falls back to in-memory when Redis is unreachable (tests / local without
 redis) and logs a warning instead of failing silently.
 Backend messages stay English; the frontend localizes them (default Arabic).
@@ -133,6 +137,19 @@ def reset_memory_limits() -> None:
     _memory_hits.clear()
 
 
+async def allow(key: str, limit: int) -> bool:
+    """Claim one slot in a fixed 60-second window (Redis, in-memory fallback)."""
+    try:
+        r = get_redis()
+        count: int = await cast(Any, r.incr(key))
+        if count == 1:
+            await cast(Any, r.expire(key, 60))
+        return count <= limit
+    except Exception:
+        logger.warning("Redis unavailable for rate limiting; using in-memory fallback.")
+        return await _memory_allowed(key, limit)
+
+
 async def rate_limit_middleware(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
@@ -142,17 +159,7 @@ async def rate_limit_middleware(
 
     client = client_key(request)
     key = f"rl:{request.url.path}:{client}"
-
-    allowed = True
-    try:
-        r = get_redis()
-        count: int = await cast(Any, r.incr(key))
-        if count == 1:
-            await cast(Any, r.expire(key, 60))
-        allowed = count <= limit
-    except Exception:
-        logger.warning("Redis unavailable for rate limiting; using in-memory fallback.")
-        allowed = await _memory_allowed(key, limit)
+    allowed = await allow(key, limit)
 
     if not allowed:
         return JSONResponse(

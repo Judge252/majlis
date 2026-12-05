@@ -146,6 +146,29 @@ class Settings(BaseSettings):
     LLM_HTTP_TIMEOUT_SEC: float = 20.0
     LLM_PROBE_MAX_TOKENS: int = 8
     RATE_LIMIT_LLM_TEST_PER_MIN: int = 10
+    # Ticket 02 follow-up: lesson audio upload-url + confirm/retry, per
+    # authenticated user (confirm/retry enqueue billable transcription work).
+    RATE_LIMIT_UPLOAD_PER_MIN: int = 5
+    # Ticket 02 (ADR-0016): automatic transcription runs in a Celery worker.
+    # The provider key still comes from the vault; the model is configuration
+    # because Groq serves chat and Whisper from the same credential.
+    TRANSCRIBE_PROVIDER: Literal["groq"] = "groq"
+    TRANSCRIBE_MODEL: str = "whisper-large-v3"
+    TRANSCRIBE_LANGUAGE: str = "ar"
+    # Groq's free tier rejects uploads above 25MB; 20MB leaves room for
+    # container overhead. Chunks are temporary local files, never R2 objects.
+    TRANSCRIBE_CHUNK_BYTES: int = 20 * 1024 * 1024
+    TRANSCRIBE_HTTP_TIMEOUT_SEC: float = 900.0
+    # Chunking targets 64kbps mono; the safety factor keeps segment duration
+    # under the byte cap across encoder overhead.
+    TRANSCRIBE_CHUNK_SAFETY: float = 0.95
+    TRANSCRIBE_TMP_DIR: str = "/tmp/majlis-transcribe"
+    FFMPEG_BIN: str = "ffmpeg"
+    FFPROBE_BIN: str = "ffprobe"
+    CORRECTION_HTTP_TIMEOUT_SEC: float = 120.0
+    CORRECTION_MAX_TOKENS: int = 4096
+    CORRECTION_BATCH_SIZE: int = 40
+    CAPTIONS_CACHE_TTL_SEC: int = 300
 
     def smtp_credentials(self) -> tuple[str, str] | None:
         """Credentials for SMTP auth, or None when the relay is unauthenticated.

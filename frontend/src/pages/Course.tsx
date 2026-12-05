@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ApiError } from '../api/client'
 import { api } from '../api/http'
 import type {
   AttachmentOut,
@@ -15,7 +16,7 @@ import type {
 import { canViewContent } from '../features/enrollment/gates'
 import { courseHasBook, matchesArabic, openAttachmentFile } from '../features/courses/helpers'
 import { hasAnswerLeak, isScoreVisible } from '../features/exams/helpers'
-import { str } from '../i18n'
+import { localizeDetail, str, transcriptionErrorAr, transcriptionStatusAr } from '../i18n'
 import { AudioPlayer } from '../components/AudioPlayer'
 import { LessonBadge, WindowBadge } from '../components/Badges'
 import { EnrollmentStatusCard, type GatedStatus } from '../components/EnrollmentStatusCard'
@@ -343,9 +344,25 @@ function Attachments({ courseId, lessonId }: { courseId: string; lessonId: strin
 
 export function LessonPage() {
   const { id = '' } = useParams()
+  const qc = useQueryClient()
   const lesson = useQuery({
     queryKey: ['lesson', id],
     queryFn: () => api.get<LessonOut>(`/lessons/${id}`),
+  })
+  // Caption VTT is authenticated: a native <track src> cannot carry Bearer.
+  // The version in the key means a teacher edit refetches immediately.
+  const captions = useQuery({
+    queryKey: ['captions-vtt', id, lesson.data?.captions_version],
+    queryFn: () => api.getText(`/lessons/${id}/captions.vtt`),
+    enabled: lesson.data?.transcription_status === 'ready',
+    retry: false,
+  })
+  const retry = useMutation({
+    mutationFn: () => api.post<LessonOut>(`/lessons/${id}/transcription/retry`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['lesson', id] })
+      qc.invalidateQueries({ queryKey: ['captions-vtt', id] })
+    },
   })
   const course = useQuery({
     queryKey: ['lesson-course', lesson.data?.course_id],
@@ -369,6 +386,32 @@ export function LessonPage() {
           {lesson.data.description && <p className="muted-t mt-1 text-sm">{lesson.data.description}</p>}
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <LessonBadge status={lesson.data.status} />
+            <span className="muted-t text-xs" data-testid="transcription-status">
+              {transcriptionStatusAr(lesson.data.transcription_status)}
+            </span>
+            {lesson.data.transcription_status === 'failed' && lesson.data.can_manage && (
+              <>
+                <span role="alert" className="text-xs" style={{ color: 'var(--secondary)' }}>
+                  {transcriptionErrorAr(lesson.data.transcription_error)}
+                </span>
+                <button
+                  type="button"
+                  className="transition-ui clickable rounded-lg border px-3 py-1 text-xs font-bold"
+                  style={{ borderColor: 'var(--secondary)' }}
+                  disabled={retry.isPending}
+                  onClick={() => retry.mutate()}
+                >
+                  {str.retryTranscription}
+                </button>
+                {retry.isError && (
+                  <span role="alert" className="text-xs">
+                    {retry.error instanceof ApiError
+                      ? localizeDetail(retry.error.detail)
+                      : str.transcriptionFailed}
+                  </span>
+                )}
+              </>
+            )}
             {showPages && (lesson.data.pages_from != null || lesson.data.pages_to != null) && (
               <p className="muted-t text-sm" dir="ltr">
                 صفحات {lesson.data.pages_from ?? '?'} – {lesson.data.pages_to ?? '?'}
@@ -383,6 +426,7 @@ export function LessonPage() {
               <AudioPlayer
                 key={id}
                 lessonId={id}
+                vtt={captions.data ?? null}
                 fetchUrl={async () => {
                   const p = await api.get<PlayOut>(`/lessons/${id}/play`)
                   return p.playback_url

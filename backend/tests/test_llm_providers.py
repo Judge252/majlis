@@ -13,6 +13,8 @@ from app.core.llm.providers import (
     OpenAiCompatibleClient,
     ProviderFailure,
     ProviderOp,
+    ProviderPayloadTooLarge,
+    ProviderSegment,
     UnsupportedOperation,
     redact,
 )
@@ -125,6 +127,78 @@ async def test_timeout_is_a_network_failure_and_diagnostic_is_redacted() -> None
     assert exc.value.outcome == LlmCallOutcome.network_error
     assert "gsk_secret1234" not in exc.value.diagnostic
     assert "gsk%5Fsecret1234" not in exc.value.diagnostic
+
+
+async def test_groq_transcribe_posts_multipart_and_parses_verbose_segments(
+    tmp_path,
+) -> None:
+    audio = tmp_path / "chunk.mp3"
+    audio.write_bytes(b"ID3 audio bytes")
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return _json_response(
+            {
+                "text": "نص",
+                "duration": 12.5,
+                "segments": [
+                    {"start": 0.0, "end": 1.5, "text": " أول "},
+                    {"start": 2, "end": 3.25, "text": "ثاني"},
+                ],
+            }
+        )
+
+    client = OpenAiCompatibleClient(
+        base_url="https://api.groq.com/openai/v1",
+        name="Groq",
+        transport=httpx.MockTransport(handler),
+        supports_transcribe=True,
+    )
+    result = await client.call(
+        ProviderOp(
+            kind="transcribe",
+            model="whisper-large-v3",
+            audio_path=str(audio),
+            language="ar",
+            timeout_sec=900,
+        ),
+        "gsk_secret1234",
+    )
+
+    request = seen[0]
+    assert str(request.url) == "https://api.groq.com/openai/v1/audio/transcriptions"
+    assert request.headers["authorization"] == "Bearer gsk_secret1234"
+    body = request.content
+    assert b'name="model"' in body and b"whisper-large-v3" in body
+    assert b'name="response_format"' in body and b"verbose_json" in body
+    assert b'name="language"' in body and b"\r\n\r\nar\r\n" in body
+    assert b"ID3 audio bytes" in body
+    assert result.duration == 12.5
+    assert result.segments == (
+        ProviderSegment(start=0.0, end=1.5, text="أول"),
+        ProviderSegment(start=2.0, end=3.25, text="ثاني"),
+    )
+
+
+async def test_payload_too_large_is_distinct_from_a_bad_key(tmp_path) -> None:
+    audio = tmp_path / "chunk.mp3"
+    audio.write_bytes(b"x")
+    client = OpenAiCompatibleClient(
+        base_url="https://api.groq.com/openai/v1",
+        name="Groq",
+        transport=httpx.MockTransport(
+            lambda r: _json_response({"error": "gsk_secret1234 too large"}, 413)
+        ),
+        supports_transcribe=True,
+    )
+    with pytest.raises(ProviderPayloadTooLarge) as exc:
+        await client.call(
+            ProviderOp(kind="transcribe", model="m", audio_path=str(audio)),
+            "gsk_secret1234",
+        )
+    assert exc.value.outcome == LlmCallOutcome.client_error
+    assert "gsk_secret1234" not in exc.value.diagnostic
 
 
 async def test_unsupported_operation_is_not_a_key_failure() -> None:

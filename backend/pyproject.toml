@@ -21,6 +21,7 @@ dependencies = [
   "email-validator>=2.0",
   "aioboto3>=14.0",
   "cryptography>=50.0.2",
+  "celery[redis]>=5.7",
 ]
 
 [dependency-groups]

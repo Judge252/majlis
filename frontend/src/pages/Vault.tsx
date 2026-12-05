@@ -238,6 +238,13 @@ export function VaultPage() {
               <span className="muted-t">{row.key_id ? str.vaultKey : '—'}</span>
               <span className="muted-t">{str.vaultTokens}: {row.tokens_in ?? '—'}/{row.tokens_out ?? '—'}</span>
               <span className="muted-t">{str.vaultLatency}: {row.latency_ms ?? '—'}</span>
+              {/* Provider diagnostics live here (admin view) and in server logs
+                  only — never on lesson/student surfaces. Already redacted. */}
+              {row.error && (
+                <span dir="ltr" className="muted-t basis-full text-xs">
+                  {row.error}
+                </span>
+              )}
             </li>
           ))}
         </ul>

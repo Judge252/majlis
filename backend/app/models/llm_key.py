@@ -1,10 +1,11 @@
 import enum
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -93,6 +94,27 @@ class LlmApiKey(Base):
         CheckConstraint("weight >= 1", name="ck_llm_api_keys_weight"),
         CheckConstraint("quota IS NULL OR quota > 0", name="ck_llm_api_keys_quota"),
         Index("ix_llm_api_keys_provider_active", "provider", "is_active"),
+    )
+
+
+class LlmKeyDailyUsage(Base):
+    """Atomic per-UTC-day attempted-call counter (ticket 02).
+
+    The usage log remains the audit trail, but quota checks cannot count it
+    without racing: two concurrent callers would both read the same count and
+    both pass. A single conditional upsert on this row serializes them.
+    """
+
+    __tablename__ = "llm_key_daily_usage"
+
+    key_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("llm_api_keys.id", ondelete="CASCADE"), primary_key=True
+    )
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    attempted: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+    __table_args__ = (
+        CheckConstraint("attempted >= 0", name="ck_llm_key_daily_usage_attempted"),
     )
 
 

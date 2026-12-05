@@ -62,7 +62,6 @@ async def create_lesson(
         pages_to=data.pages_to,
         audio_key=data.audio_key,
         media_type=LessonMediaType.audio,
-        transcript_voice=data.transcript_voice or "",
         transcript_book=data.transcript_book or "",
     )
     return await lesson_repository.save(db, lesson)
@@ -137,8 +136,6 @@ async def update_lesson(
         lesson.pages_to = data.pages_to
     if data.audio_key is not None:
         lesson.audio_key = data.audio_key
-    if data.transcript_voice is not None:
-        lesson.transcript_voice = data.transcript_voice
     if data.transcript_book is not None:
         lesson.transcript_book = data.transcript_book
     await db.flush()

@@ -10,6 +10,8 @@ type ApiState = {
   lessonStatus: string
   audioKey: string | null
   attachments: Array<Record<string, unknown>>
+  transcriptionStatus?: string
+  transcriptionError?: string | null
 }
 
 function lessonFixture(overrides: Record<string, unknown> = {}) {
@@ -23,9 +25,13 @@ function lessonFixture(overrides: Record<string, unknown> = {}) {
     pages_to: null,
     media_type: 'audio',
     status: 'processing',
+    transcription_status: 'pending',
+    transcription_error: null,
+    captions_version: 0,
     attachment_count: 0,
     audio_key: null,
     transcript_voice: null,
+    transcript_raw: null,
     transcript_book: null,
     created_at: null,
     ...overrides,
@@ -57,7 +63,29 @@ function stubApi(state: ApiState) {
       return json({ id: 'C1', title: 'سلسلة', book_title: null })
     }
     if (u.endsWith('/lessons/L1') && method === 'GET') {
-      return json(lessonFixture({ status: state.lessonStatus, audio_key: state.audioKey }))
+      return json(
+        lessonFixture({
+          status: state.lessonStatus,
+          audio_key: state.audioKey,
+          transcription_status: state.transcriptionStatus ?? 'pending',
+          transcription_error: state.transcriptionError ?? null,
+        }),
+      )
+    }
+    if (u.endsWith('/lessons/L1/captions') && method === 'GET') {
+      return json({
+        status: 'ready',
+        segments: [{ start_ms: 0, end_ms: 1000, text: 'قديم' }],
+      })
+    }
+    if (u.endsWith('/lessons/L1/captions') && method === 'PUT') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        segments: Array<Record<string, unknown>>
+      }
+      return json({ status: 'ready', segments: body.segments })
+    }
+    if (u.endsWith('/lessons/L1/transcription/retry') && method === 'POST') {
+      return json(lessonFixture({ status: 'ready', audio_key: 'audio-k1', transcription_status: 'processing' }))
     }
     if (u.endsWith('/courses/C1/lessons') && method === 'GET') {
       return json([
@@ -257,4 +285,54 @@ describe('lesson manage redesign (ticket 19 §3)', () => {
     fireEvent.keyDown(holdBtn, { key: 'Enter' })
     await waitFor(() => expect(deleteCalls().length).toBeGreaterThan(0), { timeout: 4000 })
   }, 10000)
+
+  it('caption editor edits segments and the voice transcript is not client-editable', async () => {
+    const fetchMock = stubApi({
+      lessonStatus: 'ready',
+      audioKey: 'audio-k1',
+      attachments: [],
+      transcriptionStatus: 'ready',
+    })
+    stubAudioDuration(65)
+    renderManage()
+    const section = await screen.findByRole('region', { name: 'التفريغ والنصوص' })
+    const cue = await within(section).findByLabelText(`${str.captionsLabel} 1`)
+    fireEvent.change(cue, { target: { value: 'جديد' } })
+    fireEvent.click(within(section).getByRole('button', { name: str.captionSave }))
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(
+          ([u, init]) =>
+            String(u).endsWith('/lessons/L1/captions') &&
+            (init as RequestInit)?.method === 'PUT' &&
+            String((init as RequestInit)?.body).includes('جديد'),
+        ),
+      ).toBe(true),
+    )
+    fireEvent.click(screen.getByRole('button', { name: str.expandInfo }))
+    expect(screen.queryByText('نص ما قيل (صوت)')).toBeNull()
+  })
+
+  it('failed transcription shows the Arabic reason and a retry action', async () => {
+    const fetchMock = stubApi({
+      lessonStatus: 'ready',
+      audioKey: 'audio-k1',
+      attachments: [],
+      transcriptionStatus: 'failed',
+      transcriptionError: 'transcription_quota_exceeded',
+    })
+    stubAudioDuration(65)
+    renderManage()
+    const section = await screen.findByRole('region', { name: 'التفريغ والنصوص' })
+    expect(section).toHaveTextContent('حصة التفريغ اليومية مستنفدة')
+    fireEvent.click(within(section).getByRole('button', { name: str.retryTranscription }))
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([u, init]) =>
+          String(u).endsWith('/lessons/L1/transcription/retry') &&
+          (init as RequestInit)?.method === 'POST',
+        ),
+      ).toBe(true),
+    )
+  })
 })

@@ -4,6 +4,13 @@ export type Role = 'admin' | 'teacher' | 'student'
 export type EnrollmentStatus = 'pending' | 'approved' | 'rejected' | 'blocked'
 export type DashboardEnrollmentStatus = EnrollmentStatus | 'owner' | 'admin'
 export type LessonStatus = 'pending' | 'processing' | 'ready'
+// Ticket 02: transcription is a second status axis. Media can be ready and
+// playable while captions are still processing or have failed.
+export type TranscriptionStatus = 'pending' | 'processing' | 'ready' | 'failed'
+export type TranscriptionErrorCode =
+  | 'transcription_failed'
+  | 'transcription_quota_exceeded'
+  | 'audio_chunk_too_large'
 export type ShowResultMode = 'immediate' | 'after_publish'
 export type QuestionType = 'mcq' | 'tf' | 'essay'
 export type WindowStatus = 'open' | 'upcoming' | 'closed'
@@ -38,6 +45,7 @@ export type LessonSummaryOut = {
   pages_to?: number | null
   media_type?: string | null
   status: LessonStatus
+  transcription_status: TranscriptionStatus
   attachment_count: number
   created_at?: string | null
 }
@@ -45,9 +53,15 @@ export type LessonSummaryOut = {
 export type LessonOut = LessonSummaryOut & {
   audio_key?: string | null
   transcript_voice?: string | null
+  transcript_raw?: string | null
   transcript_book?: string | null
+  transcription_error?: TranscriptionErrorCode | null
+  captions_version?: number
   can_manage?: boolean
 }
+
+export type CaptionSegmentOut = { start_ms: number; end_ms: number; text: string }
+export type CaptionsOut = { status: TranscriptionStatus; segments: CaptionSegmentOut[] }
 
 export type PlayOut = { playback_url: string; expires_in: number }
 export type FileOut = { file_url: string; expires_in: number }

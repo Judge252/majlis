@@ -56,6 +56,41 @@ describe('admin vault', () => {
     expect(document.body.textContent).not.toContain('gsk_super-secret-1234')
   })
 
+  it('shows redacted provider diagnostics in the admin usage log (ticket 02)', async () => {
+    const entry = {
+      id: 'U1',
+      call_id: 'call-1',
+      key_id: 'K1',
+      provider: 'groq',
+      model: 'whisper-large-v3',
+      purpose: 'transcription',
+      outcome: 'provider_error',
+      tokens_in: null,
+      tokens_out: null,
+      latency_ms: 42,
+      error: 'upstream returned 503 [redacted]',
+      created_at: '2026-12-02T00:00:00Z',
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const u = String(url)
+        if (u.endsWith('/admin/llm-keys')) {
+          return new Response(JSON.stringify({ keys: [KEY] }), { status: 200 })
+        }
+        if (u.endsWith('/admin/llm-keys/usage?limit=50')) {
+          return new Response(JSON.stringify({ entries: [entry] }), { status: 200 })
+        }
+        return new Response(JSON.stringify({ detail: 'Not found' }), { status: 404 })
+      }),
+    )
+
+    renderVault()
+
+    expect(await screen.findByText(/upstream returned 503/)).toBeInTheDocument()
+    expect(screen.getByText(/whisper-large-v3/)).toBeInTheDocument()
+  })
+
   it('adds a key through the modal and posts the secret only to the API', async () => {
     const posts: Array<{ url: string; body: Record<string, unknown> }> = []
     vi.stubGlobal(

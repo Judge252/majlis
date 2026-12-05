@@ -372,3 +372,83 @@ async def test_upload_url_from_ready_keeps_ready(client, fake_storage):
     got = await client.get(f"/api/v1/lessons/{lesson['id']}", headers=h)
     assert got.json()["status"] == "ready"
     assert (await client.get(f"/api/v1/lessons/{lesson['id']}/play", headers=h)).status_code == 200
+
+
+async def test_upload_url_rate_limited_per_user(client, fake_storage):
+    """Ticket 02 follow-up: 5 upload-url calls/min/user; the 6th is a 429
+    with the standard rate-limit detail, and other users are unaffected
+    (the bucket is the authenticated user, not the shared proxy IP)."""
+    from app.models.user import Role
+
+    await create_user_in_db("rlu1@x.com", "password123", role=Role.teacher)
+    await create_user_in_db("rlu2@x.com", "password123", role=Role.admin)
+    t = await _tokens(client, "rlu1@x.com", "password123")
+    a = await _tokens(client, "rlu2@x.com", "password123")
+    course = await _course(client, t["access_token"])
+    lesson = await _lesson(client, t["access_token"], course["id"])
+    h = {"Authorization": f"Bearer {t['access_token']}"}
+    ah = {"Authorization": f"Bearer {a['access_token']}"}
+
+    for _ in range(5):
+        r = await client.post(
+            f"/api/v1/lessons/{lesson['id']}/upload-url",
+            json={"content_type": "audio/mpeg"},
+            headers=h,
+        )
+        assert r.status_code == 200, r.text
+
+    blocked = await client.post(
+        f"/api/v1/lessons/{lesson['id']}/upload-url",
+        json={"content_type": "audio/mpeg"},
+        headers=h,
+    )
+    assert blocked.status_code == 429, blocked.text
+    assert blocked.json()["detail"] == "Too many requests. Try again in a minute."
+
+    # A different user has their own bucket.
+    other = await client.post(
+        f"/api/v1/lessons/{lesson['id']}/upload-url",
+        json={"content_type": "audio/mpeg"},
+        headers=ah,
+    )
+    assert other.status_code == 200, other.text
+
+
+async def test_confirm_and_retry_share_the_rate_limit_bucket(client, fake_storage):
+    """Confirm and transcription retry both enqueue billable work, so they
+    share one per-user bucket: exhausting it with confirms also caps retry."""
+    from app.models.user import Role
+
+    await create_user_in_db("rlc1@x.com", "password123", role=Role.teacher)
+    t = await _tokens(client, "rlc1@x.com", "password123")
+    course = await _course(client, t["access_token"])
+    lesson = await _lesson(client, t["access_token"], course["id"])
+    h = {"Authorization": f"Bearer {t['access_token']}"}
+    up = (
+        await client.post(
+            f"/api/v1/lessons/{lesson['id']}/upload-url",
+            json={"content_type": "audio/mpeg"},
+            headers=h,
+        )
+    ).json()
+    fake_storage.objects.add(up["object_key"])
+
+    for _ in range(5):
+        r = await client.post(
+            f"/api/v1/lessons/{lesson['id']}/confirm",
+            json={"object_key": up["object_key"]},
+            headers=h,
+        )
+        assert r.status_code == 200, r.text
+
+    sixth = await client.post(
+        f"/api/v1/lessons/{lesson['id']}/confirm",
+        json={"object_key": up["object_key"]},
+        headers=h,
+    )
+    assert sixth.status_code == 429, sixth.text
+
+    retry = await client.post(
+        f"/api/v1/lessons/{lesson['id']}/transcription/retry", headers=h
+    )
+    assert retry.status_code == 429, retry.text

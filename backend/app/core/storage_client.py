@@ -10,7 +10,9 @@ aioboto3 session management: one global ``aioboto3.Session`` lives on
 dependency (``yield``), so no client/context leaks across requests.
 """
 
-from typing import Any, Protocol
+import asyncio
+from pathlib import Path
+from typing import Any, BinaryIO, Protocol, cast
 
 from app.core.config import get_settings
 
@@ -21,6 +23,10 @@ class StorageClient(Protocol):
     async def presign_put(self, key: str, content_type: str, expires_in: int) -> dict: ...
 
     async def object_exists(self, key: str) -> bool: ...
+
+    async def download_to_file(self, key: str, dest: Path) -> None:
+        """Stream one object to a local path (worker-only; API never proxies)."""
+        ...
 
     async def object_size(self, key: str) -> int | None:
         """HeadObject ContentLength for confirm-time size caps. None = missing."""
@@ -54,6 +60,20 @@ class Aioboto3StorageClient:
             ExpiresIn=expires_in,
         )
         return {"upload_url": url, "object_key": key, "expires_in": expires_in}
+
+    async def download_to_file(self, key: str, dest: Path) -> None:
+        out = await self._s3.get_object(Bucket=self._bucket, Key=key)  # type: ignore[misc]
+        body = out["Body"]
+        handle = cast(BinaryIO, await asyncio.to_thread(open, dest, "wb"))
+        try:
+            async for chunk in body.iter_chunks(1024 * 1024):
+                await asyncio.to_thread(self._write, handle, chunk)
+        finally:
+            await asyncio.to_thread(handle.close)
+
+    @staticmethod
+    def _write(handle: BinaryIO, chunk: bytes) -> None:
+        handle.write(chunk)
 
     async def object_exists(self, key: str) -> bool:
         from botocore.exceptions import ClientError
